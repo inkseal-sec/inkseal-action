@@ -1,0 +1,88 @@
+name: "INKSEAL — AI Agent Skill Security Gate"
+description: "Seal every SKILL.md instruction before your AI reads it. Scans PRs via the INKSEAL Cloud Security API."
+author: "Tensofttech"
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  api_key:
+    description: "Your INKSEAL API Key (store in GitHub Secrets as INKSEAL_API_KEY)"
+    required: true
+  api_url:
+    description: "INKSEAL Cloud Scan Endpoint"
+    required: false
+    default: "https://tensofttech.com/inkseal/api/scan-text"
+  repo_root:
+    description: "Repository directory to scan for SKILL.md files"
+    required: false
+    default: "."
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run INKSEAL Thin Cloud Security Gate
+      shell: bash
+      env:
+        INKSEAL_API_KEY: ${{ inputs.api_key }}
+        INKSEAL_API_URL: ${{ inputs.api_url }}
+        INKSEAL_REPO_ROOT: ${{ inputs.repo_root }}
+      run: |
+        python3 - << 'PY'
+        import json, os, sys, urllib.request, urllib.error
+        from pathlib import Path
+
+        api_key = os.environ["INKSEAL_API_KEY"].strip()
+        api_url = os.environ["INKSEAL_API_URL"].strip()
+        root = Path(os.environ.get("INKSEAL_REPO_ROOT", ".")).resolve()
+
+        skill_files = sorted(p for p in root.rglob("SKILL.md") if ".git" not in p.parts)
+        if not skill_files:
+            print("INKSEAL: No SKILL.md files found in repository. PASS.")
+            sys.exit(0)
+
+        blocked = 0
+        summary_lines = ["## INKSEAL Security Gate Report", "", "| Skill | Verdict | Risk Score | Findings |", "|---|---|---|---|"]
+
+        for sf in skill_files:
+            skill_name = sf.parent.name or "root-skill"
+            safe_name = "".join(c if (c.isalnum() or c in "._-") else "-" for c in skill_name)[:64] or "skill"
+            payload = json.dumps({
+                "skill_name": safe_name,
+                "skill_md": sf.read_text(encoding="utf-8", errors="replace"),
+                "source_url": os.environ.get("GITHUB_SERVER_URL", "https://github.com") + "/" + os.environ.get("GITHUB_REPOSITORY", ""),
+            }).encode("utf-8")
+
+            req = urllib.request.Request(
+                api_url,
+                data=payload,
+                headers={"Content-Type": "application/json", "X-API-Key": api_key},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                print(f"INKSEAL API Error ({e.code}): {e.read().decode('utf-8', errors='replace')}")
+                sys.exit(1)
+
+            verdict = res.get("verdict", "BLOCK")
+            score = res.get("risk_score", 100)
+            count = len(res.get("static_findings", [])) + len(res.get("semantic_findings", []))
+            summary_lines.append(f"| `{safe_name}` | **{verdict}** | {score}/100 | {count} |")
+            print(f"[INKSEAL] {safe_name}: {verdict} (Risk {score}/100, Findings: {count})")
+            if verdict == "BLOCK":
+                blocked += 1
+
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary:
+            with open(step_summary, "a", encoding="utf-8") as f:
+                f.write("
+".join(summary_lines) + "
+")
+
+        if blocked > 0:
+            print(f"INKSEAL BLOCKED {blocked} skill(s) due to security risks.")
+            sys.exit(1)
+        print("INKSEAL: All skills passed security verification.")
+        PY

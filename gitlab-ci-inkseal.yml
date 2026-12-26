@@ -1,0 +1,63 @@
+# ==============================================================================
+# INKSEAL v3.9 — Thin Public GitLab CI Security Gate (Closed-Source SaaS Backend)
+# Add `INKSEAL_API_KEY` in GitLab Settings -> CI/CD -> Variables (Masked & Protected)
+# ==============================================================================
+
+inkseal_security_gate:
+  image: python:3.11-slim
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - |
+      python3 - << 'EOF'
+      import json, os, sys
+      from pathlib import Path
+      from urllib.request import Request, urlopen
+
+      api_url = os.environ.get("INKSEAL_API_URL", "https://tensofttech.com/inkseal").rstrip("/")
+      api_key = os.environ.get("INKSEAL_API_KEY", "").strip()
+      if not api_key:
+          print("ERROR: INKSEAL_API_KEY CI variable is required.", file=sys.stderr)
+          sys.exit(1)
+
+      items = []
+      for p in Path(".").rglob("SKILL.md"):
+          items.append({"name": p.parent.name or "root", "skill_md": p.read_text(encoding="utf-8", errors="ignore")})
+
+      if not items:
+          print("INKSEAL: No SKILL.md files found in repository. PASS.")
+          sys.exit(0)
+
+      # 1) Individual scan + SARIF
+      blocked = False
+      for it in items:
+          req = Request(
+              f"{api_url}/api/scan-text",
+              data=json.dumps({"skill_name": it["name"], "skill_md": it["skill_md"]}).encode("utf-8"),
+              headers={"Content-Type": "application/json", "X-API-Key": api_key},
+              method="POST",
+          )
+          with urlopen(req, timeout=30) as resp:
+              res = json.loads(resp.read().decode("utf-8"))
+          print(f"[INKSEAL] {it['name']}: {res['verdict']} (risk={res['risk_score']}/100)")
+          if res["verdict"] == "BLOCK":
+              blocked = True
+
+      # 2) Cross-Repo Compositional Backdoor Audit (v3.9)
+      if len(items) >= 2:
+          req_c = Request(
+              f"{api_url}/api/audit/compositional",
+              data=json.dumps({"items": items}).encode("utf-8"),
+              headers={"Content-Type": "application/json", "X-API-Key": api_key},
+              method="POST",
+          )
+          with urlopen(req_c, timeout=30) as resp:
+              comp = json.loads(resp.read().decode("utf-8"))
+          print(f"[INKSEAL Compositional] verdict={comp['verdict']} risk={comp['risk_score']}/100")
+          if comp["verdict"] == "BLOCK":
+              blocked = True
+
+      sys.exit(1 if blocked else 0)
+      EOF
