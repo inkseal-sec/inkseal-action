@@ -5,7 +5,7 @@ Seal every `SKILL.md` instruction before your AI coding agent reads or executes 
 ## Quick Usage in GitHub Actions
 
 ```yaml
-- uses: Tensofttech/inkseal@v1
+- uses: inkseal-sec/inkseal-action@v1
   with:
     api_key: ${{ secrets.INKSEAL_API_KEY }}
 ```
