@@ -1,8 +1,8 @@
 @echo off
-title INKSEAL Agent Setup (1-Click Web Scanner)
+title INKSEAL Agent Setup v2.1.1 (1-Click Web Scanner)
 color 0B
 echo ============================================================
-echo   INKSEAL Agent Setup v2.1 - 1-Click Web Scanner
+echo   INKSEAL Agent Setup v2.1.1 - 1-Click Web Scanner
 echo   Like HP Support Assistant: Install once, scan from web!
 echo ============================================================
 echo.
@@ -34,7 +34,7 @@ if exist "%~dp0inkseal_bridge.py" (
   curl -fsSL "https://raw.githubusercontent.com/inkseal-sec/inkseal-action/main/inkseal_bridge.py" -o "%INSTALL_DIR%\inkseal_bridge.py"
 )
 
-echo [2/3] Registering inkseal:// browser protocol & background startup (No Admin needed)...
+echo [2/3] Registering inkseal:// browser protocol and background startup (No Admin needed)...
 %PY_CMD% "%INSTALL_DIR%\inkseal_bridge.py" --install
 
 echo [3/3] Starting INKSEAL Agent silently in background...
@@ -45,11 +45,21 @@ if %errorlevel%==0 (
   start /min "" %PY_CMD% "%INSTALL_DIR%\inkseal_bridge.py" --no-browser
 )
 
-echo.
-echo ============================================================
-echo   INSTALLED SUCCESSFULLY!
-echo   Return to https://tensofttech.com/inkseal/
-echo   The webpage will detect this PC and start scanning automatically.
-echo ============================================================
-timeout /t 4 >nul
-exit /b 0
+timeout /t 2 /nobreak >nul
+curl -fsS "http://127.0.0.1:47821/health" >nul 2>&1
+if %errorlevel%==0 (
+  echo.
+  echo ============================================================
+  echo   INSTALLED AND RUNNING ON http://127.0.0.1:47821 !
+  echo   Return to https://tensofttech.com/inkseal/
+  echo   The webpage will detect this PC and start scanning automatically.
+  echo ============================================================
+  timeout /t 3 >nul
+  exit /b 0
+) else (
+  echo.
+  echo [WARN] Background check failed - starting visible fallback window...
+  start "" %PY_CMD% "%INSTALL_DIR%\inkseal_bridge.py" --no-browser
+  timeout /t 3 >nul
+  exit /b 0
+)

@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.1.0"
+BRIDGE_VERSION = "2.1.1"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -200,8 +200,12 @@ def discover_local_skills(scope: str = "quick", max_items: int = 300) -> list[di
 def make_bridge_handler(auto_approve: bool = False):
     class BridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
-            sys.stdout.write(f"[INKSEAL-BRIDGE] {fmt % args}\n")
-            sys.stdout.flush()
+            try:
+                if sys.stdout is not None:
+                    sys.stdout.write(f"[INKSEAL-BRIDGE] {fmt % args}\n")
+                    sys.stdout.flush()
+            except Exception:
+                pass
 
         def _cors_origin(self) -> str:
             origin = (self.headers.get("Origin") or "").strip()
@@ -452,8 +456,31 @@ def uninstall_agent() -> int:
     return 0
 
 
+def _ensure_stdio():
+    """Windows pythonw.exe sets sys.stdout and sys.stderr to None; redirect safely to log file."""
+    if sys.stdout is None or sys.stderr is None:
+        try:
+            if platform.system().lower() == "windows":
+                log_dir = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL"
+            else:
+                log_dir = Path.home() / ".local" / "share" / "inkseal"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_fh = open(log_dir / "agent.log", "a", encoding="utf-8", buffering=1)
+            if sys.stdout is None:
+                sys.stdout = log_fh
+            if sys.stderr is None:
+                sys.stderr = log_fh
+        except Exception:
+            devnull = open(os.devnull, "w", encoding="utf-8")
+            if sys.stdout is None:
+                sys.stdout = devnull
+            if sys.stderr is None:
+                sys.stderr = devnull
+
+
 def main():
-    parser = argparse.ArgumentParser(description="INKSEAL Local Agent v2.1 (HP-Style 1-Click Web Scanner)")
+    _ensure_stdio()
+    parser = argparse.ArgumentParser(description="INKSEAL Local Agent v2.1.1 (HP-Style 1-Click Web Scanner)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--yes", action="store_true", help="Auto-approve local permission prompt")
