@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.0.0"
+BRIDGE_VERSION = "2.1.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -363,20 +363,122 @@ def make_bridge_handler(auto_approve: bool = False):
     return BridgeHandler
 
 
+
+def _is_port_open(port: int) -> bool:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def install_agent(port: int = DEFAULT_PORT) -> int:
+    """Install INKSEAL Agent locally & register inkseal:// custom URL protocol (Zero Admin/UAC)."""
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL"
+    else:
+        base = Path.home() / ".local" / "share" / "inkseal"
+    base.mkdir(parents=True, exist_ok=True)
+    target_py = base / "inkseal_bridge.py"
+    current_py = Path(__file__).resolve()
+    if current_py != target_py:
+        shutil.copy2(str(current_py), str(target_py))
+
+    if sys_name == "windows":
+        try:
+            import winreg
+            py_exe = Path(sys.executable)
+            pyw_exe = py_exe.with_name("pythonw.exe")
+            launcher = str(pyw_exe if pyw_exe.exists() else py_exe)
+            # Register HKCU\Software\Classes\inkseal (No Admin required!)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\inkseal") as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:INKSEAL Agent Protocol")
+                winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\inkseal\shell\open\command") as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{launcher}" "{target_py}" --no-browser --uri "%1"')
+            # Register Windows Startup (HKCU Run)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+                winreg.SetValueEx(k, "INKSEALAgent", 0, winreg.REG_SZ, f'"{launcher}" "{target_py}" --no-browser')
+            print(f"[INKSEAL] Installed to {target_py}")
+            print("[INKSEAL] Registered inkseal:// browser protocol & auto-start (HKCU, no Admin needed).")
+        except Exception as e:
+            print(f"[INKSEAL] Windows registry setup warning: {e}")
+    elif sys_name == "darwin":
+        plist_dir = Path.home() / "Library" / "LaunchAgents"
+        plist_dir.mkdir(parents=True, exist_ok=True)
+        plist = plist_dir / "com.inkseal.agent.plist"
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.inkseal.agent</string>
+  <key>ProgramArguments</key><array>
+    <string>{sys.executable}</string>
+    <string>{target_py}</string>
+    <string>--no-browser</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+""", encoding="utf-8")
+        print(f"[INKSEAL] Installed LaunchAgent at {plist}")
+    else:
+        print(f"[INKSEAL] Installed to {target_py}")
+    return 0
+
+
+def uninstall_agent() -> int:
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        try:
+            import winreg
+            for sub in (r"Software\Classes\inkseal\shell\open\command", r"Software\Classes\inkseal\shell\open", r"Software\Classes\inkseal\shell", r"Software\Classes\inkseal"):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except OSError:
+                    pass
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.DeleteValue(k, "INKSEALAgent")
+            except OSError:
+                pass
+            print("[INKSEAL] Uninstalled inkseal:// protocol & startup entry.")
+        except Exception as e:
+            print(f"[INKSEAL] Uninstall warning: {e}")
+    elif sys_name == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / "com.inkseal.agent.plist"
+        if plist.exists():
+            plist.unlink()
+        print("[INKSEAL] Removed macOS LaunchAgent.")
+    return 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description="INKSEAL Local Bridge v2.0")
+    parser = argparse.ArgumentParser(description="INKSEAL Local Agent v2.1 (HP-Style 1-Click Web Scanner)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--yes", action="store_true", help="Auto-approve local permission prompt")
+    parser.add_argument("--install", action="store_true", help="Install agent & register inkseal:// protocol (no Admin)")
+    parser.add_argument("--uninstall", action="store_true", help="Remove inkseal:// protocol & startup")
+    parser.add_argument("--uri", type=str, default="", help="Invoked via inkseal:// custom URL protocol")
     args = parser.parse_args()
+
+    if args.install:
+        raise SystemExit(install_agent(args.port))
+    if args.uninstall:
+        raise SystemExit(uninstall_agent())
+
+    # If invoked via inkseal:// protocol while already running, exit cleanly without duplicate server
+    if _is_port_open(args.port):
+        print(f"[INKSEAL-AGENT] Already running on http://127.0.0.1:{args.port}")
+        return
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_bridge_handler(auto_approve=args.yes))
     print("============================================================")
-    print(f"  INKSEAL Local Bridge v{BRIDGE_VERSION} LIVE on http://127.0.0.1:{args.port}")
+    print(f"  INKSEAL Local Agent v{BRIDGE_VERSION} LIVE on http://127.0.0.1:{args.port}")
     print("  Web Dashboard: https://tensofttech.com/inkseal/")
-    print("  Waiting for permission request from web... (Ctrl+C to stop)")
+    print("  Waiting for 1-click scan from web... (Ctrl+C to stop)")
     print("============================================================")
-    if not args.no_browser:
+    if not args.no_browser and not args.uri:
         try:
             webbrowser.open("https://tensofttech.com/inkseal/")
         except Exception:
@@ -384,7 +486,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n[INKSEAL-BRIDGE] Stopped.")
+        print("\n[INKSEAL-AGENT] Stopped.")
 
 
 if __name__ == "__main__":
