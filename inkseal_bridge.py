@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""INKSEAL Local Bridge v1.0.0 — Safe Localhost Connector for https://tensofttech.com/inkseal/
+"""INKSEAL Local Bridge v2.0.0 — Authorized Full-PC AI Skill & Library Connector
 
 MIT License (Public Client). Zero external dependencies (Python 3 stdlib only).
 Security guarantees:
 - Binds strictly to 127.0.0.1:47821 (never accessible from external network)
 - Strict CORS allowlist: ONLY https://tensofttech.com and http://127.0.0.1:8787
-- Reads/manages ONLY AI Agent skill files (SKILL.md, mcp.json, .claude/.cursor/.windsurf/.agent skills)
-- Automatically opens https://tensofttech.com/inkseal/ when started
+- Explicit User Consent: Web must call POST /authorize; user clicks Allow/Yes on this PC
+  before a session-scoped 256-bit X-Bridge-Token is issued.
+- Scans ALL files inside discovered AI agent skills, MCP configs, and installed AI libraries
+  (.claude, .cursor, .windsurf, .cline, .roo, .continue, .aider, .gemini, .codex, .openclaw, skills/).
 """
 
 import argparse
@@ -15,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import secrets
 import shutil
 import socket
 import string
@@ -23,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "2.0.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -31,96 +34,143 @@ ALLOWED_ORIGINS = {
     "http://localhost:8787",
 }
 SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
-    ".next", ".inkseal-quarantine", "Windows", "Program Files", "Program Files (x86)",
-    "$RECYCLE.BIN", "System Volume Information", "AppData", "Library", "Applications",
+    ".git", ".hg", ".svn", ".inkseal-quarantine", "__pycache__",
+    "Windows", "Program Files", "Program Files (x86)", "$RECYCLE.BIN",
+    "System Volume Information", "Library", "Applications",
     "proc", "sys", "dev", "run", "tmp", "var", "usr", "lib", "lib64",
 }
-SKILL_FILENAMES = {"skill.md", "mcp.json"}
-AGENT_DIR_MARKERS = {".claude", ".cursor", ".windsurf", ".agent", ".agents", "skills"}
+AGENT_DIR_MARKERS = {
+    ".claude", ".cursor", ".windsurf", ".cline", ".roo", ".continue",
+    ".aider", ".gemini", ".codex", ".openclaw", ".agent", ".agents",
+    "skills", "mcp", "mcp-servers",
+}
+SKILL_EXACT_NAMES = {
+    "skill.md", "mcp.json", "claude_desktop_config.json",
+    "cursor_mcp.json", "cline_mcp_settings.json", ".cursorrules",
+    "claude.md", "agents.md",
+}
+TEXT_EXTS = {
+    ".md", ".txt", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
+    ".sh", ".bash", ".ps1", ".bat", ".json", ".yaml", ".yml", ".toml",
+}
+AUTHORIZED_TOKENS: set[str] = set()
 
 
-def _is_skill_file(p: Path) -> bool:
-    name_l = p.name.lower()
-    if name_l in SKILL_FILENAMES:
-        return True
+def _is_inside_agent_dir(p: Path) -> bool:
     parts_l = {part.lower() for part in p.parts}
-    if parts_l & AGENT_DIR_MARKERS and p.suffix.lower() in {".md", ".py", ".sh", ".js", ".ts", ".yaml", ".yml", ".json"}:
+    return bool(parts_l & AGENT_DIR_MARKERS)
+
+
+def _is_allowed_skill_file(p: Path) -> bool:
+    name_l = p.name.lower()
+    if name_l in SKILL_EXACT_NAMES:
+        return True
+    if _is_inside_agent_dir(p) and p.suffix.lower() in TEXT_EXTS:
         return True
     return False
 
 
 def _detect_agent_tag(p: Path) -> str:
     low = str(p).lower()
-    if ".claude" in low:
-        return "Claude"
-    if ".cursor" in low:
-        return "Cursor"
-    if ".windsurf" in low:
-        return "Windsurf"
-    if ".agent" in low:
-        return "Agent"
-    return "Workspace"
+    for tag, key in [
+        ("Claude", ".claude"), ("Claude", "claude_desktop"), ("Cursor", ".cursor"),
+        ("Windsurf", ".windsurf"), ("Cline", ".cline"), ("Roo", ".roo"),
+        ("Continue", ".continue"), ("Gemini", ".gemini"), ("Codex", ".codex"),
+        ("OpenClaw", ".openclaw"), ("MCP", "mcp"),
+    ]:
+        if key in low:
+            return tag
+    return "AI-Skill"
+
+
+def _prompt_user_consent(origin: str, auto_approve: bool = False) -> bool:
+    if auto_approve:
+        return True
+    msg = (
+        f"เว็บไซต์ {origin} กำลังขออนุญาตเชื่อมต่อ INKSEAL Local Bridge\n\n"
+        "เพื่อดึงรายชื่อ AI Skills, MCP Configs และไลบรารีที่ติดตั้งในเครื่องของคุณ\n"
+        "ขึ้นไปสแกนหาช่องโหว่และจัดการบนหน้าเว็บ\n\n"
+        "คุณต้องการอนุญาตหรือไม่?"
+    )
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        approved = messagebox.askyesno("INKSEAL Local Bridge — ขออนุญาตเชื่อมต่อ", msg)
+        root.destroy()
+        return bool(approved)
+    except Exception:
+        # Headless / terminal fallback
+        try:
+            ans = input(f"\n[INKSEAL] Allow {origin} to scan & manage AI skills on this PC? [y/N]: ").strip().lower()
+            return ans in {"y", "yes"}
+        except Exception:
+            return False
 
 
 def _candidate_roots(scope: str) -> list[Path]:
     home = Path.home()
-    quick_roots = [
-        home / ".claude",
-        home / ".cursor",
-        home / ".windsurf",
-        home / ".agent",
-        home / ".agents",
-        home / "skills",
-        home / "Documents",
-        home / "Desktop",
-        home / "Projects",
-        home / "projects",
-        home / "workspace",
-        home / "dev",
+    roots = [
+        home / ".claude", home / ".cursor", home / ".windsurf",
+        home / ".cline", home / ".roo", home / ".continue",
+        home / ".gemini", home / ".codex", home / ".openclaw",
+        home / ".agent", home / ".agents", home / "skills",
+        home / "AppData" / "Roaming" / "Claude",
+        home / "AppData" / "Roaming" / "Cursor" / "User",
+        home / "Library" / "Application Support" / "Claude",
+        home / ".config" / "claude", home / ".config" / "cursor",
+        home / "Documents", home / "Desktop", home / "Projects",
+        home / "projects", home / "workspace", home / "dev",
         Path.cwd(),
     ]
-    roots = [r for r in quick_roots if r.exists() and r.is_dir()]
+    existing = [r for r in roots if r.exists() and r.is_dir()]
     if scope == "full":
         if os.name == "nt":
             for letter in string.ascii_uppercase:
                 drv = Path(f"{letter}:\\")
                 if drv.exists():
-                    roots.append(drv)
+                    existing.append(drv)
         else:
-            roots.append(home)
-    # Deduplicate preserving order
+            existing.append(home)
     seen = set()
     unique = []
-    for r in roots:
-        rp = str(r.resolve())
+    for r in existing:
+        try:
+            rp = str(r.resolve())
+        except Exception:
+            continue
         if rp not in seen:
             seen.add(rp)
             unique.append(r)
     return unique
 
 
-def discover_local_skills(scope: str = "quick", max_items: int = 120) -> list[dict]:
+def discover_local_skills(scope: str = "quick", max_items: int = 300) -> list[dict]:
     found = []
     seen_files = set()
-    max_depth = 5 if scope == "quick" else 7
+    max_depth = 6 if scope == "quick" else 9
 
     for root in _candidate_roots(scope):
         root_depth = len(root.parts)
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
             cur = Path(dirpath)
             depth = len(cur.parts) - root_depth
-            # Prune skipped dirs and excessive depth
+            # Inside an AI agent/skill folder, scan ALL files including bundled libs; outside, skip heavy node_modules/venv
+            in_agent = _is_inside_agent_dir(cur)
             dirnames[:] = [
                 d for d in dirnames
-                if d not in SKIP_DIRS and not (d.startswith(".") and d.lower() not in AGENT_DIR_MARKERS)
+                if d not in SKIP_DIRS
+                and (in_agent or d not in {"node_modules", ".venv", "venv", "dist", "build", ".next"})
+                and not (d.startswith(".") and d.lower() not in AGENT_DIR_MARKERS)
             ]
             if depth >= max_depth:
                 dirnames[:] = []
 
             for fname in filenames:
                 fpath = cur / fname
-                if not _is_skill_file(fpath):
+                if not _is_allowed_skill_file(fpath):
                     continue
                 try:
                     resolved = str(fpath.resolve())
@@ -131,6 +181,8 @@ def discover_local_skills(scope: str = "quick", max_items: int = 120) -> list[di
                 seen_files.add(resolved)
                 try:
                     st = fpath.stat()
+                    if st.st_size > 350_000:
+                        continue
                     found.append({
                         "path": resolved,
                         "name": fpath.parent.name + "/" + fpath.name,
@@ -145,7 +197,7 @@ def discover_local_skills(scope: str = "quick", max_items: int = 120) -> list[di
     return found
 
 
-def make_bridge_handler():
+def make_bridge_handler(auto_approve: bool = False):
     class BridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             sys.stdout.write(f"[INKSEAL-BRIDGE] {fmt % args}\n")
@@ -154,6 +206,10 @@ def make_bridge_handler():
         def _cors_origin(self) -> str:
             origin = (self.headers.get("Origin") or "").strip()
             return origin if origin in ALLOWED_ORIGINS else ""
+
+        def _is_authorized(self) -> bool:
+            tok = (self.headers.get("X-Bridge-Token") or "").strip()
+            return bool(tok and tok in AUTHORIZED_TOKENS)
 
         def _send_json(self, status: int, payload: dict):
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -164,7 +220,7 @@ def make_bridge_handler():
             if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge-Token")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
             self.end_headers()
             self.wfile.write(raw)
@@ -175,7 +231,7 @@ def make_bridge_handler():
             if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge-Token")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
             self.end_headers()
 
@@ -197,11 +253,17 @@ def make_bridge_handler():
                     "version": BRIDGE_VERSION,
                     "hostname": socket.gethostname(),
                     "os": platform.system(),
-                    "home": str(Path.home()),
+                    "authorized": self._is_authorized(),
                 })
                 return
 
             if parsed.path == "/discover":
+                if not self._cors_origin():
+                    self._send_json(403, {"error": "Forbidden origin"})
+                    return
+                if not self._is_authorized():
+                    self._send_json(401, {"error": "User permission required — click Authorize first"})
+                    return
                 qs = urllib.parse.parse_qs(parsed.query)
                 scope = (qs.get("scope", ["quick"])[0] or "quick").strip().lower()
                 if scope not in {"quick", "full"}:
@@ -213,37 +275,50 @@ def make_bridge_handler():
             self._send_json(404, {"error": "Not found"})
 
         def do_POST(self):
-            if not self._cors_origin():
+            origin = self._cors_origin()
+            if not origin:
                 self._send_json(403, {"error": "Forbidden origin"})
                 return
             parsed = urllib.parse.urlparse(self.path)
             body = self._read_body()
 
+            if parsed.path == "/authorize":
+                if _prompt_user_consent(origin, auto_approve=auto_approve):
+                    tok = secrets.token_urlsafe(32)
+                    AUTHORIZED_TOKENS.add(tok)
+                    self._send_json(200, {"authorized": True, "token": tok, "version": BRIDGE_VERSION})
+                else:
+                    self._send_json(403, {"authorized": False, "error": "User denied local machine access"})
+                return
+
+            if not self._is_authorized():
+                self._send_json(401, {"error": "Unauthorized — explicit user permission required"})
+                return
+
             if parsed.path == "/read":
                 target = Path(str(body.get("path") or "")).resolve()
-                if not target.exists() or not target.is_file() or not _is_skill_file(target):
+                if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
                     self._send_json(404, {"error": "Skill file not found or not allowed"})
                     return
-                content = target.read_text(encoding="utf-8", errors="replace")[:150000]
+                content = target.read_text(encoding="utf-8", errors="replace")[:180000]
                 self._send_json(200, {"path": str(target), "name": target.name, "content": content})
                 return
 
             if parsed.path == "/quarantine":
                 target = Path(str(body.get("path") or "")).resolve()
-                if not target.exists() or not target.is_file() or not _is_skill_file(target):
+                if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
                     self._send_json(404, {"error": "Skill file not found or not allowed"})
                     return
                 qdir = Path.home() / ".inkseal-quarantine"
                 qdir.mkdir(parents=True, exist_ok=True)
-                safe_name = f"{target.parent.name}__{target.name}.quarantined"
-                dest = qdir / safe_name
+                dest = qdir / f"{target.parent.name}__{target.name}.quarantined"
                 shutil.move(str(target), str(dest))
                 self._send_json(200, {"quarantined": True, "original": str(target), "destination": str(dest)})
                 return
 
             if parsed.path == "/delete":
                 target = Path(str(body.get("path") or "")).resolve()
-                if not target.exists() or not target.is_file() or not _is_skill_file(target):
+                if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
                     self._send_json(404, {"error": "Skill file not found or not allowed"})
                     return
                 target.unlink()
@@ -253,7 +328,7 @@ def make_bridge_handler():
             if parsed.path == "/install":
                 repo_full = str(body.get("repo") or "").strip().replace("https://github.com/", "").rstrip("/")
                 target_agent = str(body.get("target") or "claude").strip().lower()
-                if "/" not in repo_full:
+                if "/" not in repo_full or ".." in repo_full:
                     self._send_json(400, {"error": "Invalid repo format (use owner/repo)"})
                     return
                 base_map = {
@@ -262,14 +337,13 @@ def make_bridge_handler():
                     "windsurf": Path.home() / ".windsurf" / "skills",
                 }
                 base_dir = base_map.get(target_agent, Path.home() / ".claude" / "skills")
-                safe_folder = repo_full.replace("/", "__")
-                dest_dir = base_dir / safe_folder
+                dest_dir = base_dir / repo_full.replace("/", "__")
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 content = ""
                 for fname in ("SKILL.md", "README.md"):
                     url = f"https://raw.githubusercontent.com/{repo_full}/HEAD/{fname}"
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "INKSEAL-Local-Bridge/1.0"})
+                        req = urllib.request.Request(url, headers={"User-Agent": "INKSEAL-Local-Bridge/2.0"})
                         with urllib.request.urlopen(req, timeout=8) as resp:
                             txt = resp.read().decode("utf-8", errors="replace")
                             if txt.strip():
@@ -290,16 +364,17 @@ def make_bridge_handler():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="INKSEAL Local Bridge — Connects your PC skills to tensofttech.com/inkseal")
+    parser = argparse.ArgumentParser(description="INKSEAL Local Bridge v2.0")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--yes", action="store_true", help="Auto-approve local permission prompt")
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_bridge_handler())
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_bridge_handler(auto_approve=args.yes))
     print("============================================================")
-    print(f"  INKSEAL Local Bridge v{BRIDGE_VERSION} is LIVE on http://127.0.0.1:{args.port}")
+    print(f"  INKSEAL Local Bridge v{BRIDGE_VERSION} LIVE on http://127.0.0.1:{args.port}")
     print("  Web Dashboard: https://tensofttech.com/inkseal/")
-    print("  Press Ctrl+C to stop.")
+    print("  Waiting for permission request from web... (Ctrl+C to stop)")
     print("============================================================")
     if not args.no_browser:
         try:
