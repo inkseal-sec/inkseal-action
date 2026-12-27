@@ -1,16 +1,16 @@
-name: Build INKSEAL Agent Installer (.exe)
+name: Build Standard INKSEAL Agent Setup (.exe)
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: ["main"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-windows-exe:
+  build-windows-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,14 +19,20 @@ jobs:
           python-version: "3.12"
       - name: Install PyInstaller
         run: pip install pyinstaller
-      - name: Build INKSEAL-Agent.exe (Standalone, No Python Needed)
+      - name: Build INKSEAL-Agent.exe (with INKSEAL Logo, No Python Needed)
         run: |
-          pyinstaller --onefile --noconsole --name INKSEAL-Agent inkseal_bridge.py
-      - name: Upload Release Asset
-        if: startsWith(github.ref, 'refs/tags/')
+          pyinstaller --onefile --noconsole --icon=assets/inkseal.ico --name INKSEAL-Agent inkseal_bridge.py
+      - name: Build Standard Windows Installer (INKSEAL-Agent-Setup.exe via Inno Setup)
+        run: |
+          iscc installer/inkseal_setup.iss
+      - name: Publish Latest Release (INKSEAL-Agent-Setup.exe)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v2.2.0
+          name: INKSEAL Agent v2.2.0 (Standard Windows Installer)
+          make_latest: true
           files: |
+            dist/INKSEAL-Agent-Setup.exe
             dist/INKSEAL-Agent.exe
             INKSEAL-Agent-Setup.cmd
             INKSEAL-Agent-Setup.command

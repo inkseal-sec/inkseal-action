@@ -26,10 +26,11 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.1.1"
+BRIDGE_VERSION = "2.2.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
+    "https://www.tensofttech.com",
     "http://127.0.0.1:8787",
     "http://localhost:8787",
 }
@@ -375,36 +376,43 @@ def _is_port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def install_agent(port: int = DEFAULT_PORT) -> int:
+
+def install_agent(port: int = DEFAULT_PORT, install_dir: str = "", autostart: bool = True) -> Path:
     """Install INKSEAL Agent locally & register inkseal:// custom URL protocol (Zero Admin/UAC)."""
     sys_name = platform.system().lower()
-    if sys_name == "windows":
+    if install_dir:
+        base = Path(install_dir).expanduser().resolve()
+    elif sys_name == "windows":
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL"
     else:
         base = Path.home() / ".local" / "share" / "inkseal"
     base.mkdir(parents=True, exist_ok=True)
     target_py = base / "inkseal_bridge.py"
     current_py = Path(__file__).resolve()
-    if current_py != target_py:
+    if current_py != target_py and current_py.suffix.lower() == ".py":
         shutil.copy2(str(current_py), str(target_py))
 
     if sys_name == "windows":
         try:
             import winreg
-            py_exe = Path(sys.executable)
-            pyw_exe = py_exe.with_name("pythonw.exe")
-            launcher = str(pyw_exe if pyw_exe.exists() else py_exe)
-            # Register HKCU\Software\Classes\inkseal (No Admin required!)
+            if getattr(sys, "frozen", False):
+                cmd_uri = f'"{sys.executable}" --no-browser --uri "%1"'
+                cmd_run = f'"{sys.executable}" --no-browser'
+            else:
+                py_exe = Path(sys.executable)
+                pyw_exe = py_exe.with_name("pythonw.exe")
+                launcher = str(pyw_exe if pyw_exe.exists() else py_exe)
+                cmd_uri = f'"{launcher}" "{target_py}" --no-browser --uri "%1"'
+                cmd_run = f'"{launcher}" "{target_py}" --no-browser'
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\inkseal") as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:INKSEAL Agent Protocol")
                 winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\inkseal\shell\open\command") as k:
-                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{launcher}" "{target_py}" --no-browser --uri "%1"')
-            # Register Windows Startup (HKCU Run)
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
-                winreg.SetValueEx(k, "INKSEALAgent", 0, winreg.REG_SZ, f'"{launcher}" "{target_py}" --no-browser')
-            print(f"[INKSEAL] Installed to {target_py}")
-            print("[INKSEAL] Registered inkseal:// browser protocol & auto-start (HKCU, no Admin needed).")
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd_uri)
+            if autostart:
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+                    winreg.SetValueEx(k, "INKSEALAgent", 0, winreg.REG_SZ, cmd_run)
+            print(f"[INKSEAL] Installed to {base}")
         except Exception as e:
             print(f"[INKSEAL] Windows registry setup warning: {e}")
     elif sys_name == "darwin":
@@ -424,9 +432,114 @@ def install_agent(port: int = DEFAULT_PORT) -> int:
   <key>KeepAlive</key><true/>
 </dict></plist>
 """, encoding="utf-8")
-        print(f"[INKSEAL] Installed LaunchAgent at {plist}")
-    else:
-        print(f"[INKSEAL] Installed to {target_py}")
+    return target_py
+
+
+def run_gui_installer(port: int = DEFAULT_PORT) -> int:
+    """Standard GUI Setup Wizard with INKSEAL Logo + Install Folder Picker."""
+    try:
+        import math, subprocess, threading, time
+        import tkinter as tk
+        from tkinter import filedialog, messagebox
+    except Exception:
+        install_agent(port)
+        return 0
+
+    root = tk.Tk()
+    root.title(f"INKSEAL Agent Setup v{BRIDGE_VERSION}")
+    root.geometry("540x380")
+    root.resizable(False, False)
+    root.configure(bg="#0b0b0e")
+
+    # Header with drawn INKSEAL Crimson Hexagon Logo
+    hdr = tk.Frame(root, bg="#131318", height=84)
+    hdr.pack(fill="x")
+    hdr.pack_propagate(False)
+    cv = tk.Canvas(hdr, width=56, height=56, bg="#131318", highlightthickness=0)
+    cv.place(x=20, y=14)
+    cv.create_rectangle(4, 4, 52, 52, fill="#0b0b0e", outline="#e63946", width=2)
+    pts = []
+    for i in range(6):
+        a = math.radians(60 * i - 90)
+        pts.extend([28 + 18 * math.cos(a), 28 + 18 * math.sin(a)])
+    cv.create_polygon(pts, fill="#2a1216", outline="#e63946", width=2)
+    cv.create_polygon([28, 17, 37, 28, 28, 39, 19, 28], fill="#e63946")
+    cv.create_polygon([28, 24, 32, 28, 28, 32, 24, 28], fill="#2ec4b6")
+
+    tk.Label(hdr, text="INKSEAL Agent Setup", font=("Segoe UI", 14, "bold"), fg="#f4f1ea", bg="#131318").place(x=88, y=16)
+    tk.Label(hdr, text="1-Click Local PC AI Skill & Library Scanner · tensofttech.com", font=("Segoe UI", 9), fg="#98958d", bg="#131318").place(x=88, y=45)
+
+    body = tk.Frame(root, bg="#0b0b0e", padx=24, pady=18)
+    body.pack(fill="both", expand=True)
+
+    tk.Label(body, text="เลือกโฟลเดอร์ติดตั้ง (Destination Folder):", font=("Segoe UI", 10, "bold"), fg="#f4f1ea", bg="#0b0b0e").pack(anchor="w")
+
+    default_dir = str((Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL") if platform.system().lower() == "windows" else (Path.home() / ".local" / "share" / "inkseal"))
+    dir_var = tk.StringVar(value=default_dir)
+    row = tk.Frame(body, bg="#0b0b0e")
+    row.pack(fill="x", pady=(6, 12))
+    ent = tk.Entry(row, textvariable=dir_var, font=("Consolas", 9), bg="#131318", fg="#2ec4b6", insertbackground="#2ec4b6", relief="flat", highlightthickness=1, highlightbackground="#272732")
+    ent.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
+
+    def browse():
+        chosen = filedialog.askdirectory(initialdir=dir_var.get(), title="เลือกโฟลเดอร์ติดตั้ง INKSEAL Agent")
+        if chosen:
+            dir_var.set(chosen)
+
+    tk.Button(row, text="Browse...", command=browse, font=("Segoe UI", 9, "bold"), bg="#1f1f29", fg="#f4f1ea", relief="flat", padx=12, pady=5, cursor="hand2").pack(side="right")
+
+    auto_var = tk.BooleanVar(value=True)
+    tk.Checkbutton(body, text="เปิด INKSEAL Agent อัตโนมัติพร้อม Windows (แนะนำสำหรับสแกน 1 คลิกบนเว็บ)", variable=auto_var, font=("Segoe UI", 9), fg="#c7c3b8", bg="#0b0b0e", selectcolor="#131318", activebackground="#0b0b0e", activeforeground="#f4f1ea").pack(anchor="w", pady=(0, 14))
+
+    status_var = tk.StringVar(value="พร้อมติดตั้ง — ไม่ต้องใช้สิทธิ์ Administrator")
+    status_lbl = tk.Label(body, textvariable=status_var, font=("Segoe UI", 9), fg="#e9c46a", bg="#0b0b0e", wraplength=480, justify="left")
+    status_lbl.pack(anchor="w", pady=(0, 14))
+
+    btn_row = tk.Frame(body, bg="#0b0b0e")
+    btn_row.pack(fill="x", side="bottom")
+
+    def do_install():
+        install_btn.config(state="disabled", text="กำลังติดตั้ง...")
+        status_var.set("1/2 กำลังคัดลอกไฟล์และลงทะเบียนโปรโตคอล inkseal:// ...")
+        root.update()
+        try:
+            target_py = install_agent(port=port, install_dir=dir_var.get().strip(), autostart=auto_var.get())
+            status_var.set("2/2 กำลังเปิด INKSEAL Agent และทดสอบการเชื่อมต่อกับเว็บ...")
+            root.update()
+            if not _is_port_open(port):
+                if platform.system().lower() == "windows":
+                    py_exe = Path(sys.executable)
+                    pyw = py_exe.with_name("pythonw.exe")
+                    launcher = str(pyw if pyw.exists() else py_exe)
+                    CREATE_NO_WINDOW = 0x08000000
+                    DETACHED_PROCESS = 0x00000008
+                    subprocess.Popen([launcher, str(target_py), "--no-browser"], creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS, close_fds=True)
+                else:
+                    subprocess.Popen([sys.executable, str(target_py), "--no-browser"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            ok = False
+            for _ in range(10):
+                time.sleep(0.4)
+                if _is_port_open(port):
+                    ok = True
+                    break
+            if ok:
+                status_lbl.config(fg="#2ec4b6")
+                status_var.set(f"ติดตั้งสำเร็จและทำงานแล้วที่ http://127.0.0.1:{port} — กลับไปที่หน้าเว็บ INKSEAL ได้เลย!")
+                install_btn.config(state="normal", text="เสร็จสิ้น (ปิดหน้าต่าง)", command=root.destroy, bg="#2ec4b6", fg="#0b0b0e")
+            else:
+                status_lbl.config(fg="#e63946")
+                status_var.set("ติดตั้งไฟล์แล้ว แต่พอร์ต 47821 ยังไม่ตอบสนอง — กรุณาตรวจเช็ก Windows Firewall หรือเปิดซ้ำ")
+                install_btn.config(state="normal", text="ลองอีกครั้ง")
+        except Exception as e:
+            status_lbl.config(fg="#e63946")
+            status_var.set(f"เกิดข้อผิดพลาด: {e}")
+            install_btn.config(state="normal", text="ติดตั้งอีกครั้ง")
+
+    install_btn = tk.Button(btn_row, text="ติดตั้งและเชื่อมต่อเว็บทันที", command=do_install, font=("Segoe UI", 10, "bold"), bg="#2ec4b6", fg="#0b0b0e", relief="flat", padx=18, pady=8, cursor="hand2")
+    install_btn.pack(side="right")
+    tk.Button(btn_row, text="ยกเลิก", command=root.destroy, font=("Segoe UI", 9), bg="#1a1a22", fg="#c7c3b8", relief="flat", padx=14, pady=8, cursor="hand2").pack(side="right", padx=(0, 8))
+
+    root.mainloop()
     return 0
 
 
@@ -457,7 +570,7 @@ def uninstall_agent() -> int:
 
 
 def _ensure_stdio():
-    """Windows pythonw.exe sets sys.stdout and sys.stderr to None; redirect safely to log file."""
+    """Windows pythonw.exe / PyInstaller --noconsole sets sys.stdout/stderr to None; redirect safely."""
     if sys.stdout is None or sys.stderr is None:
         try:
             if platform.system().lower() == "windows":
@@ -480,21 +593,25 @@ def _ensure_stdio():
 
 def main():
     _ensure_stdio()
-    parser = argparse.ArgumentParser(description="INKSEAL Local Agent v2.1.1 (HP-Style 1-Click Web Scanner)")
+    parser = argparse.ArgumentParser(description="INKSEAL Local Agent v2.2.0 (Standard 1-Click Web Scanner)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--yes", action="store_true", help="Auto-approve local permission prompt")
     parser.add_argument("--install", action="store_true", help="Install agent & register inkseal:// protocol (no Admin)")
+    parser.add_argument("--gui-install", action="store_true", help="Open Standard GUI Setup Wizard with logo & folder picker")
+    parser.add_argument("--dir", type=str, default="", help="Custom installation folder")
     parser.add_argument("--uninstall", action="store_true", help="Remove inkseal:// protocol & startup")
     parser.add_argument("--uri", type=str, default="", help="Invoked via inkseal:// custom URL protocol")
     args = parser.parse_args()
 
+    if args.gui_install:
+        raise SystemExit(run_gui_installer(args.port))
     if args.install:
-        raise SystemExit(install_agent(args.port))
+        install_agent(args.port, install_dir=args.dir)
+        raise SystemExit(0)
     if args.uninstall:
         raise SystemExit(uninstall_agent())
 
-    # If invoked via inkseal:// protocol while already running, exit cleanly without duplicate server
     if _is_port_open(args.port):
         print(f"[INKSEAL-AGENT] Already running on http://127.0.0.1:{args.port}")
         return
@@ -503,7 +620,6 @@ def main():
     print("============================================================")
     print(f"  INKSEAL Local Agent v{BRIDGE_VERSION} LIVE on http://127.0.0.1:{args.port}")
     print("  Web Dashboard: https://tensofttech.com/inkseal/")
-    print("  Waiting for 1-click scan from web... (Ctrl+C to stop)")
     print("============================================================")
     if not args.no_browser and not args.uri:
         try:
