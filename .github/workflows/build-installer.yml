@@ -28,8 +28,8 @@ jobs:
       - name: Publish Latest Release (INKSEAL-Agent-Setup.exe)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.0
-          name: INKSEAL Agent v2.2.0 (Standard Windows Installer)
+          tag_name: v2.3.0
+          name: INKSEAL Agent v2.3.0 (Standard Windows Installer)
           make_latest: true
           files: |
             dist/INKSEAL-Agent-Setup.exe

@@ -2,7 +2,7 @@
 ; Features: INKSEAL Logo, Choose Install Folder, Start Menu, Auto-Start, inkseal:// Protocol, Uninstaller
 
 #define MyAppName "INKSEAL Agent"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "INKSEAL Security (tensofttech.com)"
 #define MyAppURL "https://tensofttech.com/inkseal/"
 #define MyAppExeName "INKSEAL-Agent.exe"
@@ -27,6 +27,8 @@ SetupIconFile=..\assets\inkseal.ico
 WizardImageFile=..\assets\wizard_large.bmp
 WizardSmallImageFile=..\assets\wizard_small.bmp
 WizardStyle=modern
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -34,6 +36,11 @@ CloseApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional icons:"

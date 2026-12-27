@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.2.0"
+BRIDGE_VERSION = "2.3.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -436,27 +436,150 @@ def install_agent(port: int = DEFAULT_PORT, install_dir: str = "", autostart: bo
 
 
 def run_gui_installer(port: int = DEFAULT_PORT) -> int:
-    """Standard GUI Setup Wizard with INKSEAL Logo + Install Folder Picker."""
+    """Standard Multi-Language GUI Setup Wizard (TH/EN/ZH/JA/KO) with INKSEAL Logo + Folder Picker."""
     try:
-        import math, subprocess, threading, time
+        import math, subprocess, time
         import tkinter as tk
-        from tkinter import filedialog, messagebox
+        from tkinter import filedialog
     except Exception:
         install_agent(port)
         return 0
 
+    I18N = {
+        "th": {
+            "title": f"INKSEAL Agent Setup v{BRIDGE_VERSION}",
+            "sub": "ตัวเชื่อมต่อสแกนสกิล AI และไลบรารีทั้งเครื่องแบบ 1 คลิก · tensofttech.com",
+            "lang_lbl": "ภาษา:",
+            "dir_lbl": "เลือกโฟลเดอร์ติดตั้ง (Destination Folder):",
+            "browse": "เลือกโฟลเดอร์...",
+            "browse_title": "เลือกโฟลเดอร์ติดตั้ง INKSEAL Agent",
+            "autostart": "เปิด INKSEAL Agent อัตโนมัติพร้อม Windows (แนะนำสำหรับสแกน 1 คลิกบนเว็บ)",
+            "ready": "พร้อมติดตั้ง — ไม่ต้องใช้สิทธิ์ Administrator",
+            "step1": "1/2 กำลังคัดลอกไฟล์และลงทะเบียนโปรโตคอล inkseal:// ...",
+            "step2": "2/2 กำลังเปิด INKSEAL Agent และทดสอบการเชื่อมต่อกับเว็บ...",
+            "installing": "กำลังติดตั้ง...",
+            "ok": f"ติดตั้งสำเร็จและทำงานแล้วที่ http://127.0.0.1:{port} — กลับไปที่หน้าเว็บ INKSEAL ได้เลย!",
+            "done_btn": "เสร็จสิ้น (ปิดหน้าต่าง)",
+            "warn": "ติดตั้งไฟล์แล้ว แต่พอร์ต 47821 ยังไม่ตอบสนอง — กรุณาตรวจเช็ก Windows Firewall หรือเปิดซ้ำ",
+            "retry": "ลองอีกครั้ง",
+            "err": "เกิดข้อผิดพลาด: ",
+            "install_btn": "ติดตั้งและเชื่อมต่อเว็บทันที",
+            "cancel_btn": "ยกเลิก",
+        },
+        "en": {
+            "title": f"INKSEAL Agent Setup v{BRIDGE_VERSION}",
+            "sub": "1-Click Local PC AI Skill & Library Scanner · tensofttech.com",
+            "lang_lbl": "Language:",
+            "dir_lbl": "Destination Folder:",
+            "browse": "Browse...",
+            "browse_title": "Select INKSEAL Agent Installation Folder",
+            "autostart": "Start INKSEAL Agent automatically with Windows (recommended)",
+            "ready": "Ready to install — No Administrator privileges required",
+            "step1": "1/2 Installing files and registering inkseal:// browser protocol...",
+            "step2": "2/2 Launching INKSEAL Agent and verifying local connection...",
+            "installing": "Installing...",
+            "ok": f"Installed and running at http://127.0.0.1:{port} — Return to INKSEAL web now!",
+            "done_btn": "Finish (Close)",
+            "warn": "Files installed, but port 47821 did not respond yet — please check Firewall or retry.",
+            "retry": "Retry",
+            "err": "Installation error: ",
+            "install_btn": "Install & Connect Now",
+            "cancel_btn": "Cancel",
+        },
+        "zh": {
+            "title": f"INKSEAL Agent 安装程序 v{BRIDGE_VERSION}",
+            "sub": "一键扫描本机 AI 技能与库连接器 · tensofttech.com",
+            "lang_lbl": "语言:",
+            "dir_lbl": "安装目录 (Destination Folder):",
+            "browse": "浏览...",
+            "browse_title": "选择 INKSEAL Agent 安装目录",
+            "autostart": "随 Windows 自动启动 INKSEAL Agent（推荐，支持网页一键扫描）",
+            "ready": "准备安装 — 无需管理员权限",
+            "step1": "1/2 正在复制文件并注册 inkseal:// 浏览器协议...",
+            "step2": "2/2 正在启动 INKSEAL Agent 并验证连接...",
+            "installing": "正在安装...",
+            "ok": f"安装成功并已运行于 http://127.0.0.1:{port} — 请返回 INKSEAL 网页开始扫描！",
+            "done_btn": "完成（关闭）",
+            "warn": "文件已安装，但端口 47821 暂未响应，请检查防火墙后重试。",
+            "retry": "重试",
+            "err": "安装出错: ",
+            "install_btn": "立即安装并连接",
+            "cancel_btn": "取消",
+        },
+        "ja": {
+            "title": f"INKSEAL Agent セットアップ v{BRIDGE_VERSION}",
+            "sub": "ワンクリック PC AI スキル＆ライブラリスキャナー · tensofttech.com",
+            "lang_lbl": "言語:",
+            "dir_lbl": "インストール先フォルダ:",
+            "browse": "参照...",
+            "browse_title": "INKSEAL Agent のインストール先を選択",
+            "autostart": "Windows 起動時に INKSEAL Agent を自動起動する（推奨）",
+            "ready": "インストール準備完了 — 管理者権限は不要です",
+            "step1": "1/2 ファイルを配置し inkseal:// プロトコルを登録中...",
+            "step2": "2/2 INKSEAL Agent を起動して接続を確認中...",
+            "installing": "インストール中...",
+            "ok": f"インストール完了 (http://127.0.0.1:{port}) — INKSEAL ウェブ画面へ戻ってください！",
+            "done_btn": "完了（閉じる）",
+            "warn": "ファイルは配置されましたがポート 47821 が応答しません。ファイアウォールを確認してください。",
+            "retry": "再試行",
+            "err": "エラー: ",
+            "install_btn": "今すぐインストール＆接続",
+            "cancel_btn": "キャンセル",
+        },
+        "ko": {
+            "title": f"INKSEAL Agent 설치 마법사 v{BRIDGE_VERSION}",
+            "sub": "원클릭 로컬 PC AI 스킬 및 라이브러리 스캐너 · tensofttech.com",
+            "lang_lbl": "언어:",
+            "dir_lbl": "설치 폴더 선택:",
+            "browse": "찾아보기...",
+            "browse_title": "INKSEAL Agent 설치 폴더 선택",
+            "autostart": "Windows 시작 시 INKSEAL Agent 자동 실행 (권장)",
+            "ready": "설치 준비 완료 — 관리자 권한이 필요하지 않습니다",
+            "step1": "1/2 파일 복사 및 inkseal:// 브라우저 프로토콜 등록 중...",
+            "step2": "2/2 INKSEAL Agent 실행 및 연결 확인 중...",
+            "installing": "설치 중...",
+            "ok": f"설치 및 실행 완료 (http://127.0.0.1:{port}) — INKSEAL 웹으로 돌아가세요!",
+            "done_btn": "완료 (닫기)",
+            "warn": "설치되었지만 47821 포트가 응답하지 않습니다. 방화벽을 확인해 주세요.",
+            "retry": "다시 시도",
+            "err": "설치 오류: ",
+            "install_btn": "지금 설치 및 연결",
+            "cancel_btn": "취소",
+        },
+    }
+
+    cur_lang = ["th"]
+    state_key = ["ready"]
+
     root = tk.Tk()
-    root.title(f"INKSEAL Agent Setup v{BRIDGE_VERSION}")
-    root.geometry("540x380")
+    root.geometry("580x405")
     root.resizable(False, False)
     root.configure(bg="#0b0b0e")
 
-    # Header with drawn INKSEAL Crimson Hexagon Logo
-    hdr = tk.Frame(root, bg="#131318", height=84)
+    # Set custom crimson INKSEAL window icon (replaces default Tk feather icon)
+    try:
+        icon_img = tk.PhotoImage(width=32, height=32)
+        icon_img.put("#0b0b0e", to=(0, 0, 32, 32))
+        for p in range(32):
+            icon_img.put("#e63946", to=(p, 0, p + 1, 2))
+            icon_img.put("#e63946", to=(p, 30, p + 1, 32))
+            icon_img.put("#e63946", to=(0, p, 2, p + 1))
+            icon_img.put("#e63946", to=(30, p, 32, p + 1))
+        for y in range(7, 25):
+            span = 9 - abs(16 - y)
+            if span > 0:
+                icon_img.put("#e63946", to=(16 - span, y, 16 + span, y + 1))
+        icon_img.put("#2ec4b6", to=(14, 14, 18, 18))
+        root.iconphoto(True, icon_img)
+    except Exception:
+        pass
+
+    # Header with INKSEAL Logo + 5-Language Switcher
+    hdr = tk.Frame(root, bg="#131318", height=94)
     hdr.pack(fill="x")
     hdr.pack_propagate(False)
     cv = tk.Canvas(hdr, width=56, height=56, bg="#131318", highlightthickness=0)
-    cv.place(x=20, y=14)
+    cv.place(x=20, y=19)
     cv.create_rectangle(4, 4, 52, 52, fill="#0b0b0e", outline="#e63946", width=2)
     pts = []
     for i in range(6):
@@ -466,13 +589,19 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
     cv.create_polygon([28, 17, 37, 28, 28, 39, 19, 28], fill="#e63946")
     cv.create_polygon([28, 24, 32, 28, 28, 32, 24, 28], fill="#2ec4b6")
 
-    tk.Label(hdr, text="INKSEAL Agent Setup", font=("Segoe UI", 14, "bold"), fg="#f4f1ea", bg="#131318").place(x=88, y=16)
-    tk.Label(hdr, text="1-Click Local PC AI Skill & Library Scanner · tensofttech.com", font=("Segoe UI", 9), fg="#98958d", bg="#131318").place(x=88, y=45)
+    tk.Label(hdr, text="INKSEAL Agent Setup", font=("Segoe UI", 14, "bold"), fg="#f4f1ea", bg="#131318").place(x=88, y=14)
+    sub_lbl = tk.Label(hdr, text="", font=("Segoe UI", 8), fg="#98958d", bg="#131318")
+    sub_lbl.place(x=88, y=42)
+
+    lang_bar = tk.Frame(hdr, bg="#131318")
+    lang_bar.place(x=88, y=64)
+    lang_buttons = {}
 
     body = tk.Frame(root, bg="#0b0b0e", padx=24, pady=18)
     body.pack(fill="both", expand=True)
 
-    tk.Label(body, text="เลือกโฟลเดอร์ติดตั้ง (Destination Folder):", font=("Segoe UI", 10, "bold"), fg="#f4f1ea", bg="#0b0b0e").pack(anchor="w")
+    dir_lbl = tk.Label(body, text="", font=("Segoe UI", 10, "bold"), fg="#f4f1ea", bg="#0b0b0e")
+    dir_lbl.pack(anchor="w")
 
     default_dir = str((Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL") if platform.system().lower() == "windows" else (Path.home() / ".local" / "share" / "inkseal"))
     dir_var = tk.StringVar(value=default_dir)
@@ -482,29 +611,59 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
     ent.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
 
     def browse():
-        chosen = filedialog.askdirectory(initialdir=dir_var.get(), title="เลือกโฟลเดอร์ติดตั้ง INKSEAL Agent")
+        chosen = filedialog.askdirectory(initialdir=dir_var.get(), title=I18N[cur_lang[0]]["browse_title"])
         if chosen:
             dir_var.set(chosen)
 
-    tk.Button(row, text="Browse...", command=browse, font=("Segoe UI", 9, "bold"), bg="#1f1f29", fg="#f4f1ea", relief="flat", padx=12, pady=5, cursor="hand2").pack(side="right")
+    browse_btn = tk.Button(row, text="", command=browse, font=("Segoe UI", 9, "bold"), bg="#1f1f29", fg="#f4f1ea", relief="flat", padx=12, pady=5, cursor="hand2")
+    browse_btn.pack(side="right")
 
     auto_var = tk.BooleanVar(value=True)
-    tk.Checkbutton(body, text="เปิด INKSEAL Agent อัตโนมัติพร้อม Windows (แนะนำสำหรับสแกน 1 คลิกบนเว็บ)", variable=auto_var, font=("Segoe UI", 9), fg="#c7c3b8", bg="#0b0b0e", selectcolor="#131318", activebackground="#0b0b0e", activeforeground="#f4f1ea").pack(anchor="w", pady=(0, 14))
+    auto_chk = tk.Checkbutton(body, text="", variable=auto_var, font=("Segoe UI", 9), fg="#c7c3b8", bg="#0b0b0e", selectcolor="#131318", activebackground="#0b0b0e", activeforeground="#f4f1ea")
+    auto_chk.pack(anchor="w", pady=(0, 14))
 
-    status_var = tk.StringVar(value="พร้อมติดตั้ง — ไม่ต้องใช้สิทธิ์ Administrator")
-    status_lbl = tk.Label(body, textvariable=status_var, font=("Segoe UI", 9), fg="#e9c46a", bg="#0b0b0e", wraplength=480, justify="left")
+    status_var = tk.StringVar(value="")
+    status_lbl = tk.Label(body, textvariable=status_var, font=("Segoe UI", 9), fg="#e9c46a", bg="#0b0b0e", wraplength=520, justify="left")
     status_lbl.pack(anchor="w", pady=(0, 14))
 
     btn_row = tk.Frame(body, bg="#0b0b0e")
     btn_row.pack(fill="x", side="bottom")
 
+    installed_ok = [False]
+
+    def apply_lang(code: str):
+        cur_lang[0] = code
+        t = I18N[code]
+        root.title(t["title"])
+        sub_lbl.config(text=t["sub"])
+        dir_lbl.config(text=t["dir_lbl"])
+        browse_btn.config(text=t["browse"])
+        auto_chk.config(text=t["autostart"])
+        cancel_btn.config(text=t["cancel_btn"])
+        install_btn.config(text=t["done_btn"] if installed_ok[0] else t["install_btn"])
+        if state_key[0] in t:
+            status_var.set(t[state_key[0]])
+        for c, b in lang_buttons.items():
+            if c == code:
+                b.config(bg="#e63946", fg="#ffffff")
+            else:
+                b.config(bg="#1f1f29", fg="#c7c3b8")
+
+    for code, label in [("th", "ไทย"), ("en", "EN"), ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어")]:
+        b = tk.Button(lang_bar, text=label, command=lambda c=code: apply_lang(c), font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=1, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        lang_buttons[code] = b
+
     def do_install():
-        install_btn.config(state="disabled", text="กำลังติดตั้ง...")
-        status_var.set("1/2 กำลังคัดลอกไฟล์และลงทะเบียนโปรโตคอล inkseal:// ...")
+        t = I18N[cur_lang[0]]
+        install_btn.config(state="disabled", text=t["installing"])
+        state_key[0] = "step1"
+        status_var.set(t["step1"])
         root.update()
         try:
             target_py = install_agent(port=port, install_dir=dir_var.get().strip(), autostart=auto_var.get())
-            status_var.set("2/2 กำลังเปิด INKSEAL Agent และทดสอบการเชื่อมต่อกับเว็บ...")
+            state_key[0] = "step2"
+            status_var.set(t["step2"])
             root.update()
             if not _is_port_open(port):
                 if platform.system().lower() == "windows":
@@ -522,23 +681,29 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
                 if _is_port_open(port):
                     ok = True
                     break
+            t = I18N[cur_lang[0]]
             if ok:
+                installed_ok[0] = True
+                state_key[0] = "ok"
                 status_lbl.config(fg="#2ec4b6")
-                status_var.set(f"ติดตั้งสำเร็จและทำงานแล้วที่ http://127.0.0.1:{port} — กลับไปที่หน้าเว็บ INKSEAL ได้เลย!")
-                install_btn.config(state="normal", text="เสร็จสิ้น (ปิดหน้าต่าง)", command=root.destroy, bg="#2ec4b6", fg="#0b0b0e")
+                status_var.set(t["ok"])
+                install_btn.config(state="normal", text=t["done_btn"], command=root.destroy, bg="#2ec4b6", fg="#0b0b0e")
             else:
+                state_key[0] = "warn"
                 status_lbl.config(fg="#e63946")
-                status_var.set("ติดตั้งไฟล์แล้ว แต่พอร์ต 47821 ยังไม่ตอบสนอง — กรุณาตรวจเช็ก Windows Firewall หรือเปิดซ้ำ")
-                install_btn.config(state="normal", text="ลองอีกครั้ง")
+                status_var.set(t["warn"])
+                install_btn.config(state="normal", text=t["retry"])
         except Exception as e:
             status_lbl.config(fg="#e63946")
-            status_var.set(f"เกิดข้อผิดพลาด: {e}")
-            install_btn.config(state="normal", text="ติดตั้งอีกครั้ง")
+            status_var.set(f"{I18N[cur_lang[0]]['err']}{e}")
+            install_btn.config(state="normal", text=I18N[cur_lang[0]]["retry"])
 
-    install_btn = tk.Button(btn_row, text="ติดตั้งและเชื่อมต่อเว็บทันที", command=do_install, font=("Segoe UI", 10, "bold"), bg="#2ec4b6", fg="#0b0b0e", relief="flat", padx=18, pady=8, cursor="hand2")
+    install_btn = tk.Button(btn_row, text="", command=do_install, font=("Segoe UI", 10, "bold"), bg="#2ec4b6", fg="#0b0b0e", relief="flat", padx=18, pady=8, cursor="hand2")
     install_btn.pack(side="right")
-    tk.Button(btn_row, text="ยกเลิก", command=root.destroy, font=("Segoe UI", 9), bg="#1a1a22", fg="#c7c3b8", relief="flat", padx=14, pady=8, cursor="hand2").pack(side="right", padx=(0, 8))
+    cancel_btn = tk.Button(btn_row, text="", command=root.destroy, font=("Segoe UI", 9), bg="#1a1a22", fg="#c7c3b8", relief="flat", padx=14, pady=8, cursor="hand2")
+    cancel_btn.pack(side="right", padx=(0, 8))
 
+    apply_lang("th")
     root.mainloop()
     return 0
 
