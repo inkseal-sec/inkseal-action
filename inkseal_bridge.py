@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.4.1"
+BRIDGE_VERSION = "2.4.2"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -465,7 +465,7 @@ document.getElementById("btnAllow").addEventListener("click", async () => {{
 
 
 def _stop_existing_agent(port: int) -> None:
-    """Stop any older INKSEAL Agent holding port 47821 before starting the new version."""
+    """Stop any older INKSEAL Agent holding port 47821 before starting the new version (works even on v2.3.1)."""
     if not _is_port_open(port):
         return
     try:
@@ -475,18 +475,27 @@ def _stop_existing_agent(port: int) -> None:
             headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
             method="POST",
         )
-        urllib.request.urlopen(req, timeout=1.5).read()
+        urllib.request.urlopen(req, timeout=1.2).read()
     except Exception:
         pass
+    import time
+    time.sleep(0.3)
     if platform.system().lower() == "windows" and _is_port_open(port):
         try:
             import subprocess
-            ps = f"Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}"
-            subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], timeout=5, capture_output=True)
+            out = subprocess.check_output(["netstat", "-ano"], text=True, errors="ignore", timeout=4)
+            my_pid = str(os.getpid())
+            pids = set()
+            for line in out.splitlines():
+                if f":{port} " in line and "LISTENING" in line.upper():
+                    parts = line.split()
+                    if parts and parts[-1].isdigit() and parts[-1] != my_pid:
+                        pids.add(parts[-1])
+            for pid in pids:
+                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=4)
         except Exception:
             pass
-    import time
-    for _ in range(10):
+    for _ in range(12):
         if not _is_port_open(port):
             break
         time.sleep(0.2)
