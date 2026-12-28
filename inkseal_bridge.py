@@ -13,6 +13,7 @@ Security guarantees:
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import html
 import json
 import os
 import re
@@ -27,7 +28,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.6.1"
+BRIDGE_VERSION = "2.6.2"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -254,7 +255,7 @@ def _perform_file_action(op: str, raw_path: str, lines: list[int] | None = None,
     if op == "restore":
         q_file = Path(destination or raw_path).resolve()
         qdir = (Path.home() / ".inkseal-quarantine").resolve()
-        if not q_file.exists() or not str(q_file).startswith(str(qdir)):
+        if not q_file.exists() or q_file.is_symlink() or not q_file.is_relative_to(qdir):
             return 404, {"error": "Quarantined file not found"}
         meta_file = q_file.with_suffix(q_file.suffix + ".meta.json")
         orig_path = Path(raw_path).resolve() if raw_path else None
@@ -274,7 +275,10 @@ def _perform_file_action(op: str, raw_path: str, lines: list[int] | None = None,
                 pass
         return 200, {"restored": True, "path": str(orig_path)}
 
-    target = Path(str(raw_path or "")).resolve()
+    raw_p = Path(str(raw_path or ""))
+    if raw_p.is_symlink():
+        return 403, {"error": "Refusing to modify symlink for security"}
+    target = raw_p.resolve()
     if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
         return 404, {"error": "Skill file not found or not allowed"}
 
@@ -399,16 +403,55 @@ def make_bridge_handler(auto_approve: bool = False):
                 if origin not in ALLOWED_ORIGINS and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
                     origin = "https://tensofttech.com"
                 op = (qs.get("op") or [""])[0].strip().lower()
+                if op not in {"sanitize", "quarantine", "restore", "delete"}:
+                    self._send_json(400, {"error": "Invalid action"})
+                    return
                 raw_path = (qs.get("path") or [""])[0]
                 dest_path = (qs.get("destination") or [""])[0]
                 tok = (qs.get("token") or [""])[0].strip()
                 lines_raw = (qs.get("lines") or [""])[0]
                 line_nums = [int(x) for x in lines_raw.split(",") if x.strip().isdigit()]
+                safe_op = html.escape(op)
+                safe_fname = html.escape(Path(raw_path).name if raw_path else "")
+
+                # If session expired (e.g., after Agent restart), show 1-click inline confirmation button that re-authorizes & executes immediately!
+                if not tok or tok not in AUTHORIZED_TOKENS:
+                    reauth_html = f"""<!doctype html><html><head><meta charset="utf-8"><title>INKSEAL Action Confirm</title></head>
+<body style="background:#0b0b0e;color:#f4f1ea;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px">
+<div style="max-width:340px;width:100%;text-align:center;padding:18px;border:1px solid #272732;border-radius:12px;background:#131318">
+  <div style="color:#2ec4b6;font-weight:700;font-size:13px">INKSEAL Agent v{BRIDGE_VERSION}</div>
+  <div style="font-size:13px;margin-top:8px">ยืนยันคำสั่ง <b>{safe_op}</b> บนไฟล์<br><span style="color:#e9c46a;font-family:monospace;font-size:11px">{safe_fname}</span></div>
+  <button id="go" style="margin-top:14px;width:100%;padding:10px;border:0;border-radius:8px;background:#2ec4b6;color:#0b0b0e;font-weight:700;cursor:pointer">ยืนยัน & ดำเนินการทันที</button>
+</div>
+<script>
+document.getElementById("go").onclick = async function() {{
+  this.disabled = true; this.textContent = "กำลังดำเนินการ...";
+  try {{
+    const ar = await fetch("/authorize", {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify({{ auto_popup: true }}) }});
+    const ad = await ar.json();
+    const r = await fetch("/" + {json.dumps(op)}, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json", "X-Bridge-Token": ad.token || "" }},
+      body: JSON.stringify({{ path: {json.dumps(raw_path)}, destination: {json.dumps(dest_path)}, lines: {json.dumps(line_nums)} }})
+    }});
+    const d = await r.json();
+    if (window.opener) window.opener.postMessage({{ type: "INKSEAL_BRIDGE_ACTION_RESULT", ok: r.ok, op: {json.dumps(op)}, path: {json.dumps(raw_path)}, new_token: ad.token || "", ...d }}, {json.dumps(origin)});
+  }} catch (e) {{
+    if (window.opener) window.opener.postMessage({{ type: "INKSEAL_BRIDGE_ACTION_RESULT", ok: false, op: {json.dumps(op)}, error: e.message }}, {json.dumps(origin)});
+  }}
+  setTimeout(() => window.close(), 200);
+}};
+</script></body></html>"""
+                    raw = reauth_html.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
                 try:
-                    if not tok or tok not in AUTHORIZED_TOKENS:
-                        status, res = 403, {"error": "Session expired — please reconnect via Popup first"}
-                    else:
-                        status, res = _perform_file_action(op, raw_path, lines=line_nums, destination=dest_path)
+                    status, res = _perform_file_action(op, raw_path, lines=line_nums, destination=dest_path)
                 except Exception as exc:
                     status, res = 500, {"error": str(exc)}
                 payload_json = json.dumps({
@@ -418,11 +461,11 @@ def make_bridge_handler(auto_approve: bool = False):
                     "path": raw_path,
                     **res,
                 }, ensure_ascii=False)
-                html = f"""<!doctype html><html><head><meta charset="utf-8"><title>INKSEAL Action</title></head>
+                page_html = f"""<!doctype html><html><head><meta charset="utf-8"><title>INKSEAL Action</title></head>
 <body style="background:#0b0b0e;color:#f4f1ea;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
 <div style="text-align:center;padding:20px;border:1px solid #272732;border-radius:12px;background:#131318">
   <div style="color:#2ec4b6;font-weight:700">INKSEAL Agent v{BRIDGE_VERSION}</div>
-  <div style="font-size:13px;margin-top:8px">กำลังดำเนินการ {op}...</div>
+  <div style="font-size:13px;margin-top:8px">กำลังดำเนินการ {safe_op}...</div>
 </div>
 <script>
 (function(){{
@@ -431,7 +474,7 @@ def make_bridge_handler(auto_approve: bool = False):
   setTimeout(() => window.close(), 250);
 }})();
 </script></body></html>"""
-                raw = html.encode("utf-8")
+                raw = page_html.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
