@@ -1,23 +1,17 @@
-&lt;div align=&quot;center&quot;&gt;
-
 # INKSEAL — Instruction Supply Chain Defense for AI Agents
 
 **Seal every `SKILL.md`, prompt, and MCP tool before your AI Agent reads or executes it.**
 
-[](https://tensofttech.com/inkseal/)
-[Latest Release](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Finkseal-sec%2Finkseal-action%2Freleases)
-[License: MIT](https://www.google.com/search?q=LICENSE)
-[](https://tensofttech.com/inkseal/)
+[![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-tensofttech.com%2Finkseal-e63946?style=for-the-badge&logo=shield&logoColor=white)](https://tensofttech.com/inkseal/)
+[![Latest Release](https://img.shields.io/github/v/release/inkseal-sec/inkseal-action?style=for-the-badge&color=2ec4b6)](https://github.com/inkseal-sec/inkseal-action/releases)
+[![License: MIT](https://img.shields.io/badge/Client_License-MIT-e9c46a?style=for-the-badge)](LICENSE)
+[![MCP Compatible](https://img.shields.io/badge/MCP_Server-JSON--RPC_2.0-1f2937?style=for-the-badge)](https://tensofttech.com/inkseal/)
 
 **Works with Claude Code · Cursor · Windsurf · Codex · Antigravity · GitHub Actions · GitLab CI**
 
-[Live Web App](https://tensofttech.com/inkseal/) · [Quick Start](#-quick-start-local-pc-bridge) · [MCP Setup](#-connect-your-ai-agent-via-mcp) · [GitHub Actions](#-github-actions-ci-gate) · [Pricing](#-plans--pricing)
+[Live Web App](https://tensofttech.com/inkseal/) · [Quick Start](#quick-start-local-pc-bridge) · [MCP Setup](#connect-your-ai-agent-via-mcp) · [GitHub Actions](#github-actions-ci-gate) · [Pricing](#plans--pricing)
 
-&lt;br /&gt;
-
-&lt;img src=&quot;docs/screenshots/01-vault-and-scanner.jpg&quot; alt=&quot;INKSEAL Dashboard — Free Skill Vault and Live GitHub Scanner&quot; width=&quot;100%&quot; /&gt;
-
-&lt;/div&gt;
+![INKSEAL Dashboard — Free Skill Vault and Live GitHub Scanner](docs/screenshots/01-vault-and-scanner.jpg)
 
 ## Why INKSEAL?
 
@@ -33,28 +27,13 @@ Modern AI coding agents automatically load third-party `SKILL.md` instructions, 
 
 ## Product Tour
 
-&lt;table&gt;
-  &lt;tr&gt;
-    &lt;td width=&quot;50%&quot;&gt;
-      &lt;strong&gt;Pre-Install SKILL.md &amp; Script Scanner&lt;/strong&gt;&lt;br /&gt;
-      &lt;img src=&quot;docs/screenshots/02-preinstall-scanner.jpg&quot; alt=&quot;Pre-Install SKILL.md and Script Scanner&quot; width=&quot;100%&quot; /&gt;
-    &lt;/td&gt;
-    &lt;td width=&quot;50%&quot;&gt;
-      &lt;strong&gt;Least-Privilege Sandbox Policy Generator&lt;/strong&gt;&lt;br /&gt;
-      &lt;img src=&quot;docs/screenshots/03-sandbox-policy.jpg&quot; alt=&quot;Least-Privilege Sandbox Policy Generator&quot; width=&quot;100%&quot; /&gt;
-    &lt;/td&gt;
-  &lt;/tr&gt;
-  &lt;tr&gt;
-    &lt;td width=&quot;50%&quot;&gt;
-      &lt;strong&gt;GitHub Multi-Repo Manager, REST API &amp; MCP&lt;/strong&gt;&lt;br /&gt;
-      &lt;img src=&quot;docs/screenshots/04-github-and-mcp.jpg&quot; alt=&quot;GitHub Multi-Repo Manager and MCP Server&quot; width=&quot;100%&quot; /&gt;
-    &lt;/td&gt;
-    &lt;td width=&quot;50%&quot;&gt;
-      &lt;strong&gt;Transparent Pricing &amp; Instant Activation&lt;/strong&gt;&lt;br /&gt;
-      &lt;img src=&quot;docs/screenshots/05-pricing-polar.jpg&quot; alt=&quot;INKSEAL Pricing Plans&quot; width=&quot;100%&quot; /&gt;
-    &lt;/td&gt;
-  &lt;/tr&gt;
-&lt;/table&gt;
+| Pre-Install `SKILL.md` & Script Scanner | Least-Privilege Sandbox Policy Generator |
+| :---: | :---: |
+| ![Pre-Install Scanner](docs/screenshots/02-preinstall-scanner.jpg) | ![Sandbox Policy Generator](docs/screenshots/03-sandbox-policy.jpg) |
+
+| GitHub Multi-Repo Manager, REST API & MCP | Transparent Pricing & Instant Activation |
+| :---: | :---: |
+| ![GitHub & MCP](docs/screenshots/04-github-and-mcp.jpg) | ![Pricing Plans](docs/screenshots/05-pricing-polar.jpg) |
 
 ## Quick Start: Local PC Bridge
 
@@ -72,7 +51,7 @@ irm https://raw.githubusercontent.com/inkseal-sec/inkseal-action/main/run.ps1 | 
 curl -fsSL https://raw.githubusercontent.com/inkseal-sec/inkseal-action/main/run.sh | bash
 ```
 
-Or download the standalone installer from [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Finkseal-sec%2Finkseal-action%2Freleases) (`INKSEAL-Agent-Setup.cmd` / `start-inkseal-bridge.sh`).
+Or download the standalone installer from [Releases](https://github.com/inkseal-sec/inkseal-action/releases) (`INKSEAL-Agent-Setup.cmd` / `start-inkseal-bridge.sh`).
 
 ### Local Bridge Security Guarantees
 
@@ -134,8 +113,8 @@ jobs:
 ## Support & Feedback
 
 - **Live App & Support Widget**: [https://tensofttech.com/inkseal/](https://tensofttech.com/inkseal/) (click **Support** in the bottom-right corner)
-- **Bug Reports & Feature Requests**: [Open an Issue](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Finkseal-sec%2Finkseal-action%2Fissues)
+- **Bug Reports & Feature Requests**: [Open an Issue](https://github.com/inkseal-sec/inkseal-action/issues)
 
 ## License
 
-This client repository (`inkseal-action`, local PC bridge, and CI wrappers) is licensed under the [MIT License](https://www.google.com/search?q=LICENSE). The INKSEAL Cloud scanning engine and threat intelligence rules are proprietary SaaS services operated by Tensofttech.
+This client repository (`inkseal-action`, local PC bridge, and CI wrappers) is licensed under the [MIT License](LICENSE). The INKSEAL Cloud scanning engine and threat intelligence rules are proprietary SaaS services operated by Tensofttech.
