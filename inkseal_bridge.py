@@ -15,6 +15,7 @@ import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import platform
 import secrets
@@ -26,7 +27,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.5.0"
+BRIDGE_VERSION = "2.5.1"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -71,12 +72,35 @@ def _is_allowed_skill_file(p: Path) -> bool:
     return False
 
 
+SENSITIVE_OR_NOISE_FILES = {
+    "oauth_creds.json", "google_accounts.json", "credentials.json", "auth.json",
+    "token.json", "tokens.json", "cookies.json", "history.jsonl", "history.json",
+    "state.json", "telemetry.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+    ".env", ".env.local", "id_rsa", "id_ed25519",
+}
+NOISE_SUBDIRS = {
+    "logs", "log", "cache", "caches", "tmp", "temp", "sessions", "session",
+    "checkpoints", "telemetry", "shell_snapshots", "snapshots", "backups",
+    "conversations", "history", "crashpad", "gpucache", "code cache",
+    "node_modules", ".venv", "venv", "__pycache__", ".git",
+}
+
+
+def _safe_skill_name(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", raw or "").lstrip(".-_")
+    cleaned = re.sub(r"\.{2,}", ".", cleaned)
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = "skill-" + cleaned
+    return cleaned[:60]
+
+
 def _detect_agent_tag(p: Path) -> str:
     low = str(p).lower()
     for tag, key in [
+        ("Codex/GPT", ".codex"), ("Codex/GPT", "openai"), ("Codex/GPT", "chatgpt"),
         ("Claude", ".claude"), ("Claude", "claude_desktop"), ("Cursor", ".cursor"),
         ("Windsurf", ".windsurf"), ("Cline", ".cline"), ("Roo", ".roo"),
-        ("Continue", ".continue"), ("Gemini", ".gemini"), ("Codex", ".codex"),
+        ("Continue", ".continue"), ("Gemini", ".gemini"), ("Agents", ".agents"),
         ("OpenClaw", ".openclaw"), ("MCP", "mcp"),
     ]:
         if key in low:
@@ -114,13 +138,19 @@ def _prompt_user_consent(origin: str, auto_approve: bool = False) -> bool:
 def _candidate_roots(scope: str) -> list[Path]:
     home = Path.home()
     roots = [
+        home / ".codex", home / ".openai", home / ".chatgpt",
         home / ".claude", home / ".cursor", home / ".windsurf",
         home / ".cline", home / ".roo", home / ".continue",
-        home / ".gemini", home / ".codex", home / ".openclaw",
+        home / ".gemini", home / ".openclaw",
         home / ".agent", home / ".agents", home / "skills",
+        home / "AppData" / "Roaming" / "OpenAI",
+        home / "AppData" / "Local" / "OpenAI",
+        home / "AppData" / "Roaming" / "Codex",
+        home / "AppData" / "Local" / "Codex",
         home / "AppData" / "Roaming" / "Claude",
         home / "AppData" / "Roaming" / "Cursor" / "User",
         home / "Library" / "Application Support" / "Claude",
+        home / ".config" / "codex", home / ".config" / "openai",
         home / ".config" / "claude", home / ".config" / "cursor",
         home / "Documents", home / "Desktop", home / "Projects",
         home / "projects", home / "workspace", home / "dev",
@@ -152,24 +182,35 @@ def discover_local_skills(scope: str = "quick", max_items: int = 300) -> list[di
     found = []
     seen_files = set()
     max_depth = 6 if scope == "quick" else 9
+    per_root_cap = 55 if scope == "quick" else 90
 
     for root in _candidate_roots(scope):
         root_depth = len(root.parts)
+        root_found = []
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
             cur = Path(dirpath)
             depth = len(cur.parts) - root_depth
-            # Inside an AI agent/skill folder, scan ALL files including bundled libs; outside, skip heavy node_modules/venv
-            in_agent = _is_inside_agent_dir(cur)
             dirnames[:] = [
                 d for d in dirnames
                 if d not in SKIP_DIRS
-                and (in_agent or d not in {"node_modules", ".venv", "venv", "dist", "build", ".next"})
+                and d.lower() not in NOISE_SUBDIRS
                 and not (d.startswith(".") and d.lower() not in AGENT_DIR_MARKERS)
             ]
             if depth >= max_depth:
                 dirnames[:] = []
 
+            # Prioritize real skill/instruction/script files over generic JSON metadata
+            filenames.sort(key=lambda fn: (
+                0 if fn.lower() in SKILL_EXACT_NAMES else (
+                    1 if fn.lower().endswith((".md", ".py", ".sh", ".ps1", ".ts", ".js", ".toml", ".yaml", ".yml")) else 2
+                ),
+                fn.lower(),
+            ))
+
             for fname in filenames:
+                fn_l = fname.lower()
+                if fn_l in SENSITIVE_OR_NOISE_FILES or fn_l.endswith((".pem", ".key", ".pfx", ".p12", ".log", ".sqlite", ".db")):
+                    continue
                 fpath = cur / fname
                 if not _is_allowed_skill_file(fpath):
                     continue
@@ -182,19 +223,27 @@ def discover_local_skills(scope: str = "quick", max_items: int = 300) -> list[di
                 seen_files.add(resolved)
                 try:
                     st = fpath.stat()
-                    if st.st_size > 350_000:
+                    if st.st_size == 0 or st.st_size > 350_000:
                         continue
-                    found.append({
+                    agent_tag = _detect_agent_tag(fpath)
+                    root_found.append({
                         "path": resolved,
-                        "name": fpath.parent.name + "/" + fpath.name,
+                        "name": _safe_skill_name(f"{agent_tag}-{fpath.parent.name}-{fpath.name}"),
+                        "display_name": f"{fpath.parent.name}/{fpath.name}",
                         "filename": fpath.name,
-                        "agent": _detect_agent_tag(fpath),
+                        "agent": agent_tag,
                         "size": st.st_size,
                     })
                 except Exception:
                     continue
-                if len(found) >= max_items:
-                    return found
+                if len(root_found) >= per_root_cap:
+                    break
+            if len(root_found) >= per_root_cap:
+                break
+
+        found.extend(root_found)
+        if len(found) >= max_items:
+            return found[:max_items]
     return found
 
 
