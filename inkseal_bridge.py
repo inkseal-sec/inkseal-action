@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.4.0"
+BRIDGE_VERSION = "2.4.1"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -363,6 +363,15 @@ document.getElementById("btnAllow").addEventListener("click", async () => {{
             parsed = urllib.parse.urlparse(self.path)
             body = self._read_body()
 
+            if parsed.path == "/shutdown":
+                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                    self._send_json(403, {"error": "Localhost only"})
+                    return
+                self._send_json(200, {"stopping": True})
+                import threading
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
             if parsed.path == "/authorize-local":
                 req_origin = str(body.get("origin") or "").strip()
                 if req_origin not in ALLOWED_ORIGINS:
@@ -453,6 +462,34 @@ document.getElementById("btnAllow").addEventListener("click", async () => {{
 
     return BridgeHandler
 
+
+
+def _stop_existing_agent(port: int) -> None:
+    """Stop any older INKSEAL Agent holding port 47821 before starting the new version."""
+    if not _is_port_open(port):
+        return
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=1.5).read()
+    except Exception:
+        pass
+    if platform.system().lower() == "windows" and _is_port_open(port):
+        try:
+            import subprocess
+            ps = f"Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}"
+            subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], timeout=5, capture_output=True)
+        except Exception:
+            pass
+    import time
+    for _ in range(10):
+        if not _is_port_open(port):
+            break
+        time.sleep(0.2)
 
 
 def _is_port_open(port: int) -> bool:
@@ -751,6 +788,7 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             state_key[0] = "step2"
             status_var.set(t["step2"])
             root.update()
+            _stop_existing_agent(port)
             if not _is_port_open(port):
                 if platform.system().lower() == "windows":
                     py_exe = Path(sys.executable)
