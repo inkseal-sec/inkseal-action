@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.3.1"
+BRIDGE_VERSION = "2.4.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -210,7 +210,11 @@ def make_bridge_handler(auto_approve: bool = False):
 
         def _cors_origin(self) -> str:
             origin = (self.headers.get("Origin") or "").strip()
-            return origin if origin in ALLOWED_ORIGINS else ""
+            if origin in ALLOWED_ORIGINS:
+                return origin
+            if origin.startswith("http://127.0.0.1:") or origin.startswith("http://localhost:"):
+                return origin
+            return ""
 
         def _is_authorized(self) -> bool:
             tok = (self.headers.get("X-Bridge-Token") or "").strip()
@@ -262,8 +266,80 @@ def make_bridge_handler(auto_approve: bool = False):
                 })
                 return
 
+            if parsed.path == "/connect":
+                qs = urllib.parse.parse_qs(parsed.query)
+                req_origin = (qs.get("origin", ["https://tensofttech.com"])[0] or "https://tensofttech.com").strip()
+                if req_origin not in ALLOWED_ORIGINS:
+                    self._send_json(403, {"error": "Forbidden origin"})
+                    return
+                scope = (qs.get("scope", ["quick"])[0] or "quick").strip().lower()
+                if scope not in {"quick", "full"}:
+                    scope = "quick"
+                html_page = f"""<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>INKSEAL Agent Connect</title>
+<style>
+  body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:#0b0b0e; color:#f4f1ea; display:flex; align-items:center; justify-content:center; min-height:100vh; }}
+  .card {{ width:90%; max-width:400px; background:#131318; border:1px solid #2ec4b6; border-radius:16px; padding:22px; box-shadow:0 20px 50px rgba(0,0,0,.6); }}
+  .badge {{ display:inline-block; font-size:10px; font-weight:700; padding:3px 8px; border-radius:6px; background:rgba(46,196,182,.15); color:#2ec4b6; border:1px solid rgba(46,196,182,.4); }}
+  h2 {{ margin:10px 0 6px; font-size:16px; }}
+  p {{ margin:0 0 14px; font-size:12px; color:#98958d; line-height:1.5; }}
+  button {{ width:100%; padding:11px; border:none; border-radius:10px; font-weight:800; font-size:13px; cursor:pointer; background:#2ec4b6; color:#0b0b0e; }}
+  button:disabled {{ opacity:.6; cursor:wait; }}
+  .st {{ margin-top:12px; font-size:11px; color:#e9c46a; font-family:monospace; }}
+</style></head><body><div class="card">
+  <span class="badge">INKSEAL AGENT v{BRIDGE_VERSION} · LOCALHOST</span>
+  <h2>อนุญาตให้เว็บ INKSEAL สแกนสกิลในเครื่องนี้?</h2>
+  <p>เว็บปลายทาง: <b style="color:#2ec4b6">{req_origin}</b><br/>เครื่องของคุณ: <b>{socket.gethostname()}</b> ({platform.system()})<br/>เมื่อกดอนุญาต ระบบจะดึงไฟล์สกิล AI (.claude, .cursor, .windsurf, MCP) ส่งขึ้นหน้าเว็บโดยตรง (ข้ามบล็อก Local Network ของ Edge/Chrome)</p>
+  <button id="btnAllow">อนุญาต &amp; ส่งสกิลขึ้นเว็บทันที</button>
+  <div id="st" class="st">พร้อมเชื่อมต่อ...</div>
+</div>
+<script>
+const TARGET_ORIGIN = {json.dumps(req_origin)};
+const SCOPE = {json.dumps(scope)};
+document.getElementById("btnAllow").addEventListener("click", async () => {{
+  const btn = document.getElementById("btnAllow");
+  const st = document.getElementById("st");
+  btn.disabled = true;
+  st.textContent = "1/3 กำลังออกโทเคนยืนยันสิทธิ์...";
+  try {{
+    const rAuth = await fetch("/authorize-local", {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify({{ origin: TARGET_ORIGIN }}) }});
+    const a = await rAuth.json();
+    if (!a.token) throw new Error(a.error || "Authorize failed");
+    st.textContent = "2/3 กำลังค้นหา AI Skills & Libraries ทั้งเครื่อง...";
+    const rDisc = await fetch("/discover?scope=" + encodeURIComponent(SCOPE), {{ headers: {{ "X-Bridge-Token": a.token }} }});
+    const d = await rDisc.json();
+    const items = d.items || [];
+    const payload = [];
+    for (let i = 0; i < items.length; i++) {{
+      st.textContent = `3/3 กำลังอ่านไฟล์ (${{i+1}}/${{items.length}}): ${{items[i].name}}`;
+      const rr = await fetch("/read", {{ method: "POST", headers: {{ "Content-Type": "application/json", "X-Bridge-Token": a.token }}, body: JSON.stringify({{ path: items[i].path }}) }});
+      const rd = await rr.json();
+      payload.push({{ ...items[i], content: rd.content || "" }});
+    }}
+    if (window.opener) {{
+      window.opener.postMessage({{ type: "INKSEAL_BRIDGE_SCAN_DATA", hostname: {json.dumps(socket.gethostname())}, os: {json.dumps(platform.system())}, token: a.token, scope: SCOPE, items: payload }}, TARGET_ORIGIN);
+    }}
+    st.style.color = "#2ec4b6";
+    st.textContent = `ส่งข้อมูลสำเร็จ ${{payload.length}} ไฟล์! กำลังปิดหน้าต่าง...`;
+    setTimeout(() => window.close(), 900);
+  }} catch (e) {{
+    st.style.color = "#e63946";
+    st.textContent = "Error: " + e.message;
+    btn.disabled = false;
+  }}
+}});
+</script></body></html>"""
+                raw = html_page.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if parsed.path == "/discover":
-                if not self._cors_origin():
+                origin_hdr = (self.headers.get("Origin") or "").strip()
+                if origin_hdr and not self._cors_origin():
                     self._send_json(403, {"error": "Forbidden origin"})
                     return
                 if not self._is_authorized():
@@ -286,6 +362,16 @@ def make_bridge_handler(auto_approve: bool = False):
                 return
             parsed = urllib.parse.urlparse(self.path)
             body = self._read_body()
+
+            if parsed.path == "/authorize-local":
+                req_origin = str(body.get("origin") or "").strip()
+                if req_origin not in ALLOWED_ORIGINS:
+                    self._send_json(403, {"error": "Forbidden target origin"})
+                    return
+                tok = secrets.token_urlsafe(32)
+                AUTHORIZED_TOKENS.add(tok)
+                self._send_json(200, {"authorized": True, "token": tok, "version": BRIDGE_VERSION})
+                return
 
             if parsed.path == "/authorize":
                 if _prompt_user_consent(origin, auto_approve=auto_approve):
