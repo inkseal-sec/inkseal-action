@@ -53,11 +53,11 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path dist\INKSEAL-Agent-Setup.exe, Uninstall-INKSEAL-Agent.cmd -DestinationPath dist\INKSEAL-Agent-Setup-Windows.zip -Force
-      - name: Publish Latest Release (INKSEAL Agent v2.5.1)
+      - name: Publish Latest Release (INKSEAL Agent v2.6.0)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.1
-          name: INKSEAL Agent v2.5.1 (Standard Windows Installer + Uninstaller)
+          tag_name: v2.6.0
+          name: INKSEAL Agent v2.6.0 (Standard Windows Installer + Uninstaller)
           make_latest: true
           files: |
             dist/INKSEAL-Agent-Setup.exe

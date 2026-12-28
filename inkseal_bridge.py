@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.5.1"
+BRIDGE_VERSION = "2.6.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -247,6 +247,84 @@ def discover_local_skills(scope: str = "quick", max_items: int = 300) -> list[di
     return found
 
 
+
+def _perform_file_action(op: str, raw_path: str, lines: list[int] | None = None, destination: str = "") -> tuple[int, dict]:
+    """Execute safe local skill management: sanitize (keep skill working), quarantine (reversible), restore, or delete."""
+    op = (op or "").strip().lower()
+    if op == "restore":
+        q_file = Path(destination or raw_path).resolve()
+        qdir = (Path.home() / ".inkseal-quarantine").resolve()
+        if not q_file.exists() or not str(q_file).startswith(str(qdir)):
+            return 404, {"error": "Quarantined file not found"}
+        meta_file = q_file.with_suffix(q_file.suffix + ".meta.json")
+        orig_path = Path(raw_path).resolve() if raw_path else None
+        if meta_file.exists():
+            try:
+                orig_path = Path(json.loads(meta_file.read_text(encoding="utf-8")).get("original", "")).resolve()
+            except Exception:
+                pass
+        if not orig_path:
+            return 400, {"error": "Original path unknown"}
+        orig_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(q_file), str(orig_path))
+        if meta_file.exists():
+            try:
+                meta_file.unlink()
+            except OSError:
+                pass
+        return 200, {"restored": True, "path": str(orig_path)}
+
+    target = Path(str(raw_path or "")).resolve()
+    if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
+        return 404, {"error": "Skill file not found or not allowed"}
+
+    if op == "quarantine":
+        qdir = Path.home() / ".inkseal-quarantine"
+        qdir.mkdir(parents=True, exist_ok=True)
+        dest = qdir / f"{target.parent.name}__{target.name}.quarantined"
+        shutil.move(str(target), str(dest))
+        meta = dest.with_suffix(dest.suffix + ".meta.json")
+        meta.write_text(json.dumps({"original": str(target), "quarantined_to": str(dest)}, ensure_ascii=False), encoding="utf-8")
+        return 200, {"quarantined": True, "original": str(target), "destination": str(dest)}
+
+    if op == "delete":
+        target.unlink()
+        return 200, {"deleted": True, "path": str(target)}
+
+    if op == "sanitize":
+        bdir = Path.home() / ".inkseal-backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        backup = bdir / f"{target.parent.name}__{target.name}.bak"
+        shutil.copy2(str(target), str(backup))
+        orig_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        line_set = {int(x) for x in (lines or []) if str(x).isdigit() and int(x) > 0}
+        ext = target.suffix.lower()
+        cleaned_count = 0
+        new_lines = []
+        for idx, ln in enumerate(orig_lines, start=1):
+            if idx in line_set and "[INKSEAL-NEUTRALIZED]" not in ln:
+                cleaned_count += 1
+                if ext in {".md", ".markdown", ".html", ".xml"}:
+                    new_lines.append(f"<!-- [INKSEAL-NEUTRALIZED] {ln.replace('-->', '-- >')} -->")
+                elif ext in {".js", ".ts", ".jsx", ".tsx", ".java", ".c", ".cpp", ".go", ".rs"}:
+                    new_lines.append(f"// [INKSEAL-NEUTRALIZED] {ln}")
+                elif ext == ".json":
+                    new_lines.append(ln)
+                else:
+                    new_lines.append(f"# [INKSEAL-NEUTRALIZED] {ln}")
+            else:
+                new_lines.append(ln)
+        target.write_text("\n".join(new_lines) + ("\n" if new_lines else ""), encoding="utf-8")
+        return 200, {
+            "sanitized": True,
+            "path": str(target),
+            "backup": str(backup),
+            "lines_neutralized": cleaned_count,
+        }
+
+    return 400, {"error": f"Unsupported action: {op}"}
+
+
 def make_bridge_handler(auto_approve: bool = False):
     class BridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -313,6 +391,49 @@ def make_bridge_handler(auto_approve: bool = False):
                     "os": platform.system(),
                     "authorized": self._is_authorized(),
                 })
+                return
+
+            if parsed.path == "/action":
+                qs = parse_qs(parsed.query)
+                origin = (qs.get("origin") or ["https://tensofttech.com"])[0].strip()
+                if origin not in ALLOWED_ORIGINS and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
+                    origin = "https://tensofttech.com"
+                op = (qs.get("op") or [""])[0].strip().lower()
+                raw_path = (qs.get("path") or [""])[0]
+                dest_path = (qs.get("destination") or [""])[0]
+                tok = (qs.get("token") or [""])[0].strip()
+                lines_raw = (qs.get("lines") or [""])[0]
+                line_nums = [int(x) for x in lines_raw.split(",") if x.strip().isdigit()]
+                if not tok or tok not in AUTHORIZED_TOKENS:
+                    status, res = 403, {"error": "Session expired — please reconnect via Popup first"}
+                else:
+                    status, res = _perform_file_action(op, raw_path, lines=line_nums, destination=dest_path)
+                payload_json = json.dumps({
+                    "type": "INKSEAL_BRIDGE_ACTION_RESULT",
+                    "ok": status == 200,
+                    "op": op,
+                    "path": raw_path,
+                    **res,
+                }, ensure_ascii=False)
+                html = f"""<!doctype html><html><head><meta charset="utf-8"><title>INKSEAL Action</title></head>
+<body style="background:#0b0b0e;color:#f4f1ea;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+<div style="text-align:center;padding:20px;border:1px solid #272732;border-radius:12px;background:#131318">
+  <div style="color:#2ec4b6;font-weight:700">INKSEAL Agent v{BRIDGE_VERSION}</div>
+  <div style="font-size:13px;margin-top:8px">กำลังดำเนินการ {op}...</div>
+</div>
+<script>
+(function(){{
+  const msg = {payload_json};
+  if (window.opener) window.opener.postMessage(msg, {json.dumps(origin)});
+  setTimeout(() => window.close(), 250);
+}})();
+</script></body></html>"""
+                raw = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             if parsed.path == "/connect":
@@ -453,25 +574,15 @@ document.getElementById("btnAllow").addEventListener("click", async () => {{
                 self._send_json(200, {"path": str(target), "name": target.name, "content": content})
                 return
 
-            if parsed.path == "/quarantine":
-                target = Path(str(body.get("path") or "")).resolve()
-                if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
-                    self._send_json(404, {"error": "Skill file not found or not allowed"})
-                    return
-                qdir = Path.home() / ".inkseal-quarantine"
-                qdir.mkdir(parents=True, exist_ok=True)
-                dest = qdir / f"{target.parent.name}__{target.name}.quarantined"
-                shutil.move(str(target), str(dest))
-                self._send_json(200, {"quarantined": True, "original": str(target), "destination": str(dest)})
-                return
-
-            if parsed.path == "/delete":
-                target = Path(str(body.get("path") or "")).resolve()
-                if not target.exists() or not target.is_file() or not _is_allowed_skill_file(target):
-                    self._send_json(404, {"error": "Skill file not found or not allowed"})
-                    return
-                target.unlink()
-                self._send_json(200, {"deleted": True, "path": str(target)})
+            if parsed.path in ("/quarantine", "/delete", "/sanitize", "/restore"):
+                op = parsed.path.lstrip("/")
+                st, res = _perform_file_action(
+                    op,
+                    str(body.get("path") or ""),
+                    lines=body.get("lines") if isinstance(body.get("lines"), list) else [],
+                    destination=str(body.get("destination") or ""),
+                )
+                self._send_json(st, res)
                 return
 
             if parsed.path == "/install":

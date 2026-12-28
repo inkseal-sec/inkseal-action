@@ -2,7 +2,7 @@
 ; Features: INKSEAL Logo, Choose Install Folder, Force-Remove Old Versions, Start Menu, Auto-Start, inkseal:// Protocol, Full Uninstaller
 
 #define MyAppName "INKSEAL Agent"
-#define MyAppVersion "2.5.1"
+#define MyAppVersion "2.6.0"
 #define MyAppPublisher "INKSEAL Security (tensofttech.com)"
 #define MyAppURL "https://tensofttech.com/inkseal/"
 #define MyAppExeName "INKSEAL-Agent.exe"
