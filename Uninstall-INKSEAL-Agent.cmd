@@ -1,7 +1,7 @@
 @echo off
-title INKSEAL Agent Uninstaller v2.6.0
+title INKSEAL Agent Uninstaller v2.6.1
 echo ============================================================
-echo   INKSEAL Agent Uninstaller v2.6.0
+echo   INKSEAL Agent Uninstaller v2.6.1
 echo ============================================================
 echo.
 echo [1/4] Stopping all running INKSEAL Agent processes...

@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.6.0"
+BRIDGE_VERSION = "2.6.1"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -394,7 +394,7 @@ def make_bridge_handler(auto_approve: bool = False):
                 return
 
             if parsed.path == "/action":
-                qs = parse_qs(parsed.query)
+                qs = urllib.parse.parse_qs(parsed.query)
                 origin = (qs.get("origin") or ["https://tensofttech.com"])[0].strip()
                 if origin not in ALLOWED_ORIGINS and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
                     origin = "https://tensofttech.com"
@@ -404,10 +404,13 @@ def make_bridge_handler(auto_approve: bool = False):
                 tok = (qs.get("token") or [""])[0].strip()
                 lines_raw = (qs.get("lines") or [""])[0]
                 line_nums = [int(x) for x in lines_raw.split(",") if x.strip().isdigit()]
-                if not tok or tok not in AUTHORIZED_TOKENS:
-                    status, res = 403, {"error": "Session expired — please reconnect via Popup first"}
-                else:
-                    status, res = _perform_file_action(op, raw_path, lines=line_nums, destination=dest_path)
+                try:
+                    if not tok or tok not in AUTHORIZED_TOKENS:
+                        status, res = 403, {"error": "Session expired — please reconnect via Popup first"}
+                    else:
+                        status, res = _perform_file_action(op, raw_path, lines=line_nums, destination=dest_path)
+                except Exception as exc:
+                    status, res = 500, {"error": str(exc)}
                 payload_json = json.dumps({
                     "type": "INKSEAL_BRIDGE_ACTION_RESULT",
                     "ok": status == 200,
