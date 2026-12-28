@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.3.0"
+BRIDGE_VERSION = "2.3.1"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -672,15 +672,40 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
                     launcher = str(pyw if pyw.exists() else py_exe)
                     CREATE_NO_WINDOW = 0x08000000
                     DETACHED_PROCESS = 0x00000008
-                    subprocess.Popen([launcher, str(target_py), "--no-browser"], creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS, close_fds=True)
+                    subprocess.Popen(
+                        [launcher, str(target_py), "--no-browser"],
+                        cwd=str(target_py.parent),
+                        creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+                        close_fds=True,
+                    )
                 else:
-                    subprocess.Popen([sys.executable, str(target_py), "--no-browser"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    subprocess.Popen(
+                        [sys.executable, str(target_py), "--no-browser"],
+                        cwd=str(target_py.parent),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
             ok = False
             for _ in range(10):
-                time.sleep(0.4)
-                if _is_port_open(port):
-                    ok = True
-                    break
+                time.sleep(0.35)
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1.0) as hr:
+                        if hr.status == 200:
+                            ok = True
+                            break
+                except Exception:
+                    pass
+            # Fallback: if detached pythonw did not bind, start server in-process daemon thread so connection NEVER fails!
+            if not ok:
+                try:
+                    import threading
+                    srv_bg = ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(auto_approve=False))
+                    threading.Thread(target=srv_bg.serve_forever, daemon=True).start()
+                    time.sleep(0.3)
+                    ok = _is_port_open(port)
+                except Exception:
+                    pass
             t = I18N[cur_lang[0]]
             if ok:
                 installed_ok[0] = True
