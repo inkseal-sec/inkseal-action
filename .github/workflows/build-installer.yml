@@ -22,17 +22,47 @@ jobs:
       - name: Build INKSEAL-Agent.exe (with INKSEAL Logo, No Python Needed)
         run: |
           pyinstaller --onefile --noconsole --icon=assets/inkseal.ico --name INKSEAL-Agent inkseal_bridge.py
+      - name: Optional Code Sign INKSEAL-Agent.exe (if CODE_SIGN_PFX_BASE64 secret is set)
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.CODE_SIGN_PASSWORD }}
+        run: |
+          if ($env:PFX_B64) {
+            [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:PFX_B64))
+            $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+            & $signtool sign /f cert.pfx /p "$env:PFX_PASS" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\INKSEAL-Agent.exe
+          } else {
+            Write-Host "CODE_SIGN_PFX_BASE64 not configured; building unsigned EXE."
+          }
       - name: Build Standard Windows Installer (INKSEAL-Agent-Setup.exe via Inno Setup)
         run: |
           iscc installer/inkseal_setup.iss
-      - name: Publish Latest Release (INKSEAL-Agent-Setup.exe)
+      - name: Optional Code Sign INKSEAL-Agent-Setup.exe
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.CODE_SIGN_PASSWORD }}
+        run: |
+          if ($env:PFX_B64 -and (Test-Path "cert.pfx")) {
+            $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+            & $signtool sign /f cert.pfx /p "$env:PFX_PASS" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\INKSEAL-Agent-Setup.exe
+            Remove-Item cert.pfx -Force
+          }
+      - name: Create ZIP Archive for Edge-friendly Download
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\INKSEAL-Agent-Setup.exe, Uninstall-INKSEAL-Agent.cmd -DestinationPath dist\INKSEAL-Agent-Setup-Windows.zip -Force
+      - name: Publish Latest Release (INKSEAL Agent v2.5.0)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.3.0
-          name: INKSEAL Agent v2.3.0 (Standard Windows Installer)
+          tag_name: v2.5.0
+          name: INKSEAL Agent v2.5.0 (Standard Windows Installer + Uninstaller)
           make_latest: true
           files: |
             dist/INKSEAL-Agent-Setup.exe
+            dist/INKSEAL-Agent-Setup-Windows.zip
             dist/INKSEAL-Agent.exe
             INKSEAL-Agent-Setup.cmd
+            Uninstall-INKSEAL-Agent.cmd
             INKSEAL-Agent-Setup.command

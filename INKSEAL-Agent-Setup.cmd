@@ -1,5 +1,5 @@
 @echo off
-title INKSEAL Agent Setup v2.2.0
+title INKSEAL Agent Setup v2.5.0
 set "TMP_PY=%TEMP%\inkseal_bridge_setup.py"
 set "PY_CMD="
 where pythonw >nul 2>&1 && set "PY_CMD=pythonw"

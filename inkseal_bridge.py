@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-BRIDGE_VERSION = "2.4.2"
+BRIDGE_VERSION = "2.5.0"
 DEFAULT_PORT = 47821
 ALLOWED_ORIGINS = {
     "https://tensofttech.com",
@@ -465,26 +465,28 @@ document.getElementById("btnAllow").addEventListener("click", async () => {{
 
 
 def _stop_existing_agent(port: int) -> None:
-    """Stop any older INKSEAL Agent holding port 47821 before starting the new version (works even on v2.3.1)."""
-    if not _is_port_open(port):
-        return
-    try:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/shutdown",
-            data=b"{}",
-            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
-            method="POST",
-        )
-        urllib.request.urlopen(req, timeout=1.2).read()
-    except Exception:
-        pass
+    """Force-stop ANY older INKSEAL Agent (EXE, pythonw.exe, python.exe, or port listener) before upgrading or uninstalling."""
+    import subprocess
     import time
-    time.sleep(0.3)
-    if platform.system().lower() == "windows" and _is_port_open(port):
+    if _is_port_open(port):
         try:
-            import subprocess
-            out = subprocess.check_output(["netstat", "-ano"], text=True, errors="ignore", timeout=4)
-            my_pid = str(os.getpid())
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/shutdown",
+                data=b"{}",
+                headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=1.0).read()
+        except Exception:
+            pass
+        time.sleep(0.25)
+
+    if platform.system().lower() == "windows":
+        my_pid = str(os.getpid())
+        CREATE_NO_WINDOW = 0x08000000
+        # Layer 1: Kill any listening PID on port 47821 via netstat -ano
+        try:
+            out = subprocess.check_output(["netstat", "-ano"], text=True, errors="ignore", timeout=4, creationflags=CREATE_NO_WINDOW)
             pids = set()
             for line in out.splitlines():
                 if f":{port} " in line and "LISTENING" in line.upper():
@@ -492,13 +494,103 @@ def _stop_existing_agent(port: int) -> None:
                     if parts and parts[-1].isdigit() and parts[-1] != my_pid:
                         pids.add(parts[-1])
             for pid in pids:
-                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=4)
+                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=4, creationflags=CREATE_NO_WINDOW)
         except Exception:
             pass
-    for _ in range(12):
+        # Layer 2: Kill any other INKSEAL-Agent.exe or pythonw/python running inkseal_bridge.py via PowerShell
+        try:
+            ps_cmd = (
+                f"Get-CimInstance Win32_Process | Where-Object {{ "
+                f"$_.ProcessId -ne {my_pid} -and ("
+                f"$_.Name -ieq 'INKSEAL-Agent.exe' -or "
+                f"$_.CommandLine -like '*inkseal_bridge*') }} | "
+                f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+                           capture_output=True, timeout=6, creationflags=CREATE_NO_WINDOW)
+        except Exception:
+            pass
+    else:
+        try:
+            subprocess.run(["pkill", "-f", "inkseal_bridge.py"], capture_output=True, timeout=3)
+        except Exception:
+            pass
+
+    for _ in range(15):
         if not _is_port_open(port):
             break
         time.sleep(0.2)
+
+
+def _purge_previous_installations(port: int = DEFAULT_PORT, keep_dir: Path | None = None, remove_all: bool = False) -> None:
+    """Force-stop running agents, clear old registry keys, and remove legacy INKSEAL Agent files."""
+    _stop_existing_agent(port)
+    sys_name = platform.system().lower()
+    old_dirs = set()
+    if sys_name == "windows":
+        default_old = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL"
+        old_dirs.add(default_old)
+        try:
+            import winreg
+            for key_path, val_name in (
+                (r"Software\Microsoft\Windows\CurrentVersion\Run", "INKSEALAgent"),
+                (r"Software\Classes\inkseal\shell\open\command", ""),
+            ):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as k:
+                        val, _ = winreg.QueryValueEx(k, val_name)
+                        for m in re.findall(r'"([^"]+\(?:inkseal_bridge\.py|INKSEAL-Agent\.exe))"', str(val), flags=re.I):
+                            old_dirs.add(Path(m).parent)
+                except OSError:
+                    pass
+            for sub in (
+                r"Software\Classes\inkseal\shell\open\command",
+                r"Software\Classes\inkseal\shell\open",
+                r"Software\Classes\inkseal\shell",
+                r"Software\Classes\inkseal\DefaultIcon",
+                r"Software\Classes\inkseal",
+            ):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except OSError:
+                    pass
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.DeleteValue(k, "INKSEALAgent")
+            except OSError:
+                pass
+        except Exception:
+            pass
+    elif sys_name == "darwin":
+        old_dirs.add(Path.home() / ".local" / "share" / "inkseal")
+        plist = Path.home() / "Library" / "LaunchAgents" / "com.inkseal.agent.plist"
+        if plist.exists():
+            try:
+                plist.unlink()
+            except OSError:
+                pass
+    else:
+        old_dirs.add(Path.home() / ".local" / "share" / "inkseal")
+
+    if keep_dir is not None and remove_all:
+        old_dirs.add(keep_dir)
+
+    current_file = Path(__file__).resolve()
+    for d in old_dirs:
+        if not d.exists():
+            continue
+        for fname in ("inkseal_bridge.py", "agent.log", "INKSEAL-Agent.exe", "Uninstall-INKSEAL-Agent.cmd"):
+            fp = d / fname
+            if fp.exists() and fp.resolve() != current_file:
+                try:
+                    fp.unlink()
+                except OSError:
+                    pass
+        if remove_all or (keep_dir is not None and d.resolve() != keep_dir.resolve()):
+            try:
+                shutil.rmtree(str(d), ignore_errors=True)
+            except OSError:
+                pass
 
 
 def _is_port_open(port: int) -> bool:
@@ -518,6 +610,7 @@ def install_agent(port: int = DEFAULT_PORT, install_dir: str = "", autostart: bo
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "INKSEAL"
     else:
         base = Path.home() / ".local" / "share" / "inkseal"
+    _purge_previous_installations(port=port, keep_dir=base, remove_all=False)
     base.mkdir(parents=True, exist_ok=True)
     target_py = base / "inkseal_bridge.py"
     current_py = Path(__file__).resolve()
@@ -597,6 +690,9 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             "err": "เกิดข้อผิดพลาด: ",
             "install_btn": "ติดตั้งและเชื่อมต่อเว็บทันที",
             "cancel_btn": "ยกเลิก",
+            "uninstall_btn": "ถอนการติดตั้ง",
+            "uninstalling": "กำลังหยุดและลบตัวเก่าออกทั้งหมด...",
+            "uninstalled_ok": "ถอนการติดตั้ง INKSEAL Agent และลบไฟล์ทั้งหมดเรียบร้อยแล้ว",
         },
         "en": {
             "title": f"INKSEAL Agent Setup v{BRIDGE_VERSION}",
@@ -617,6 +713,9 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             "err": "Installation error: ",
             "install_btn": "Install & Connect Now",
             "cancel_btn": "Cancel",
+            "uninstall_btn": "Uninstall",
+            "uninstalling": "Stopping agent and removing all files...",
+            "uninstalled_ok": "INKSEAL Agent has been completely uninstalled.",
         },
         "zh": {
             "title": f"INKSEAL Agent 安装程序 v{BRIDGE_VERSION}",
@@ -637,6 +736,9 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             "err": "安装出错: ",
             "install_btn": "立即安装并连接",
             "cancel_btn": "取消",
+            "uninstall_btn": "卸载",
+            "uninstalling": "正在停止并彻底移除旧版本...",
+            "uninstalled_ok": "INKSEAL Agent 已完全卸载并清理完毕。",
         },
         "ja": {
             "title": f"INKSEAL Agent セットアップ v{BRIDGE_VERSION}",
@@ -657,6 +759,9 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             "err": "エラー: ",
             "install_btn": "今すぐインストール＆接続",
             "cancel_btn": "キャンセル",
+            "uninstall_btn": "アンインストール",
+            "uninstalling": "エージェントを停止し全ファイルを削除中...",
+            "uninstalled_ok": "INKSEAL Agent を完全にアンインストールしました。",
         },
         "ko": {
             "title": f"INKSEAL Agent 설치 마법사 v{BRIDGE_VERSION}",
@@ -677,6 +782,9 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             "err": "설치 오류: ",
             "install_btn": "지금 설치 및 연결",
             "cancel_btn": "취소",
+            "uninstall_btn": "제거 (Uninstall)",
+            "uninstalling": "에이전트를 중지하고 모든 파일을 제거하는 중...",
+            "uninstalled_ok": "INKSEAL Agent가 완전히 제거되었습니다.",
         },
     }
 
@@ -772,6 +880,7 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
         browse_btn.config(text=t["browse"])
         auto_chk.config(text=t["autostart"])
         cancel_btn.config(text=t["cancel_btn"])
+        uninstall_btn.config(text=t["uninstall_btn"])
         install_btn.config(text=t["done_btn"] if installed_ok[0] else t["install_btn"])
         if state_key[0] in t:
             status_var.set(t[state_key[0]])
@@ -856,6 +965,27 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
             status_var.set(f"{I18N[cur_lang[0]]['err']}{e}")
             install_btn.config(state="normal", text=I18N[cur_lang[0]]["retry"])
 
+    def do_uninstall():
+        t = I18N[cur_lang[0]]
+        uninstall_btn.config(state="disabled")
+        state_key[0] = "uninstalling"
+        status_lbl.config(fg="#e9c46a")
+        status_var.set(t["uninstalling"])
+        root.update()
+        try:
+            uninstall_agent(port=port, install_dir=dir_var.get().strip())
+            installed_ok[0] = False
+            state_key[0] = "uninstalled_ok"
+            status_lbl.config(fg="#2ec4b6")
+            status_var.set(I18N[cur_lang[0]]["uninstalled_ok"])
+        except Exception as e:
+            status_lbl.config(fg="#e63946")
+            status_var.set(f"{I18N[cur_lang[0]]['err']}{e}")
+        finally:
+            uninstall_btn.config(state="normal")
+
+    uninstall_btn = tk.Button(btn_row, text="", command=do_uninstall, font=("Segoe UI", 9, "bold"), bg="#2a1216", fg="#ff6b78", relief="flat", padx=14, pady=8, cursor="hand2")
+    uninstall_btn.pack(side="left")
     install_btn = tk.Button(btn_row, text="", command=do_install, font=("Segoe UI", 10, "bold"), bg="#2ec4b6", fg="#0b0b0e", relief="flat", padx=18, pady=8, cursor="hand2")
     install_btn.pack(side="right")
     cancel_btn = tk.Button(btn_row, text="", command=root.destroy, font=("Segoe UI", 9), bg="#1a1a22", fg="#c7c3b8", relief="flat", padx=14, pady=8, cursor="hand2")
@@ -866,29 +996,10 @@ def run_gui_installer(port: int = DEFAULT_PORT) -> int:
     return 0
 
 
-def uninstall_agent() -> int:
-    sys_name = platform.system().lower()
-    if sys_name == "windows":
-        try:
-            import winreg
-            for sub in (r"Software\Classes\inkseal\shell\open\command", r"Software\Classes\inkseal\shell\open", r"Software\Classes\inkseal\shell", r"Software\Classes\inkseal"):
-                try:
-                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
-                except OSError:
-                    pass
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
-                    winreg.DeleteValue(k, "INKSEALAgent")
-            except OSError:
-                pass
-            print("[INKSEAL] Uninstalled inkseal:// protocol & startup entry.")
-        except Exception as e:
-            print(f"[INKSEAL] Uninstall warning: {e}")
-    elif sys_name == "darwin":
-        plist = Path.home() / "Library" / "LaunchAgents" / "com.inkseal.agent.plist"
-        if plist.exists():
-            plist.unlink()
-        print("[INKSEAL] Removed macOS LaunchAgent.")
+def uninstall_agent(port: int = DEFAULT_PORT, install_dir: str = "") -> int:
+    keep = Path(install_dir).expanduser().resolve() if install_dir else None
+    _purge_previous_installations(port=port, keep_dir=keep, remove_all=True)
+    print("[INKSEAL] Completely uninstalled INKSEAL Agent, protocol, startup entry, and files.")
     return 0
 
 
@@ -933,11 +1044,20 @@ def main():
         install_agent(args.port, install_dir=args.dir)
         raise SystemExit(0)
     if args.uninstall:
-        raise SystemExit(uninstall_agent())
+        raise SystemExit(uninstall_agent(port=args.port, install_dir=args.dir))
 
     if _is_port_open(args.port):
-        print(f"[INKSEAL-AGENT] Already running on http://127.0.0.1:{args.port}")
-        return
+        running_ver = ""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/health", timeout=1.0) as hr:
+                running_ver = json.loads(hr.read().decode("utf-8", errors="ignore")).get("version", "")
+        except Exception:
+            pass
+        if running_ver == BRIDGE_VERSION:
+            print(f"[INKSEAL-AGENT] Already running v{BRIDGE_VERSION} on http://127.0.0.1:{args.port}")
+            return
+        print(f"[INKSEAL-AGENT] Replacing older agent ({running_ver or 'unknown'}) with v{BRIDGE_VERSION}...")
+        _stop_existing_agent(args.port)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_bridge_handler(auto_approve=args.yes))
     print("============================================================")
